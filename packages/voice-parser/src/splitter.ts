@@ -1,20 +1,42 @@
 import {
   COLLECTIVE_QUANTITIES,
   CONTAINER_ALIASES,
-  KNOWN_BARE_PRODUCTS,
+  isAttributeContinuation,
+  PRODUCT_START_WORDS,
   UNIT_ALIASES,
 } from "./lexicon.ts";
 import { isNumberStart, parseNumberAt } from "./numbers.ts";
 import { isSpeechFiller } from "./speech-noise.ts";
+import { normalize } from "./text.ts";
 
 export function splitTranscript(rawText: string): string[] {
-  const punctuationSafe = replaceSpokenSeparators(
-    rawText.replace(/[;:!?]+|(?<!\d)[,.]+|[,.]+(?!\d)/g, "|"),
+  const punctuationSafe = replaceSpokenSeparators(rawText);
+  const ranges: { start: number; end: number }[] = [];
+  let start = 0;
+  const append = (end: number): void => {
+    const text = punctuationSafe.slice(start, end).trim();
+    if (!text) return;
+    const previous = ranges.at(-1);
+    if (
+      previous &&
+      (/^(?:no|mejor|perdon|rectifico)\b/.test(normalize(text)) ||
+        /\b(?:no|mejor|perdon|rectifico)$/.test(
+          normalize(punctuationSafe.slice(previous.start, previous.end).trim()),
+        ))
+    ) {
+      previous.end = end;
+    } else ranges.push({ start, end });
+  };
+  for (const separator of punctuationSafe.matchAll(
+    /[|;:!?]+|(?<!\d)[,.]+|[,.]+(?!\d)/g,
+  )) {
+    append(separator.index);
+    start = separator.index + separator[0].length;
+  }
+  append(punctuationSafe.length);
+  const initial = ranges.map((range) =>
+    punctuationSafe.slice(range.start, range.end).trim(),
   );
-  const initial = punctuationSafe
-    .split("|")
-    .map((part) => part.trim())
-    .filter(Boolean);
   return initial
     .flatMap(splitConjunction)
     .flatMap(splitImplicitQuantityStarts)
@@ -24,9 +46,12 @@ export function splitTranscript(rawText: string): string[] {
 function splitConjunction(part: string): string[] {
   const words = part.split(/\s+/);
   const normalizedWords = words.map((word) => normalize(word));
+  const insideNumbers = numberInteriors(normalizedWords);
+  const boundaries: number[] = [];
+  const head = normalizedWords.find((word) => PRODUCT_START_WORDS.has(word));
   for (let index = 1; index < words.length - 1; index += 1) {
     if (normalizedWords[index] !== "y") continue;
-    if (isInsideNumber(normalizedWords, index)) continue;
+    if (insideNumbers.has(index)) continue;
     const rightIndex = nextMeaningfulIndex(normalizedWords, index + 1);
     const rightFirst = normalizedWords[rightIndex] ?? "";
     const leftIndex = previousMeaningfulIndex(normalizedWords, index - 1);
@@ -39,14 +64,32 @@ function splitConjunction(part: string): string[] {
     ) {
       continue;
     }
-    if (isNumberStart(rightFirst) || KNOWN_BARE_PRODUCTS.has(rightFirst)) {
-      return [
-        words.slice(0, index).join(" "),
-        words.slice(index + 1).join(" "),
-      ].flatMap(splitConjunction);
+    if (["sin", "con", "al", "en"].includes(rightFirst)) continue;
+    if (!isNumberStart(rightFirst) && !PRODUCT_START_WORDS.has(rightFirst)) {
+      const nextBoundary = normalizedWords.indexOf("y", index + 1);
+      if (
+        isAttributeContinuation(
+          head ?? "",
+          normalizedWords.slice(
+            rightIndex,
+            nextBoundary >= 0 ? nextBoundary : undefined,
+          ),
+        )
+      )
+        continue;
     }
+    // Explicit conjunctions can introduce unknown products too.
+    boundaries.push(index);
   }
-  return [part];
+  if (!boundaries.length) return [part];
+  const parts: string[] = [];
+  let start = 0;
+  for (const boundary of boundaries) {
+    parts.push(words.slice(start, boundary).join(" "));
+    start = boundary + 1;
+  }
+  parts.push(words.slice(start).join(" "));
+  return parts;
 }
 
 function splitAdjacentStaples(part: string): string[] {
@@ -54,33 +97,41 @@ function splitAdjacentStaples(part: string): string[] {
   if (words.length < 2) return [part];
   const normalizedWords = words.map(normalize);
   const firstMeaningful = nextMeaningfulIndex(normalizedWords, 0);
-  if (!KNOWN_BARE_PRODUCTS.has(normalizedWords[firstMeaningful] ?? "")) {
+  if (!PRODUCT_START_WORDS.has(normalizedWords[firstMeaningful] ?? "")) {
     return [part];
   }
+  const parts: string[] = [];
+  let start = 0;
   for (let index = firstMeaningful + 1; index < words.length; index += 1) {
     const current = normalizedWords[index] ?? "";
     const previous =
       normalizedWords[previousMeaningfulIndex(normalizedWords, index - 1)];
     if (
-      KNOWN_BARE_PRODUCTS.has(current) &&
+      PRODUCT_START_WORDS.has(current) &&
       previous !== "de" &&
       previous !== "del" &&
       previous !== "con" &&
       previous !== "sin"
     ) {
-      return [
-        words.slice(0, index).join(" "),
-        ...splitAdjacentStaples(words.slice(index).join(" ")),
-      ];
+      parts.push(words.slice(start, index).join(" "));
+      start = index;
     }
   }
-  return [part];
+  parts.push(words.slice(start).join(" "));
+  return parts;
 }
 
 function splitImplicitQuantityStarts(part: string): string[] {
   const words = part.trim().split(/\s+/);
   const normalizedWords = words.map(normalize);
+  const insideNumbers = numberInteriors(normalizedWords);
+  const parts: string[] = [];
+  let start = 0;
+  const correctionIndex = normalizedWords.findIndex((word) =>
+    ["no", "mejor", "perdon", "rectifico"].includes(word),
+  );
   for (let index = 1; index < words.length; index += 1) {
+    if (correctionIndex >= 0 && index > correctionIndex) continue;
     const previousIndex = previousMeaningfulIndex(normalizedWords, index - 1);
     const previous = normalizedWords[previousIndex];
     if (previous === undefined) continue;
@@ -89,24 +140,21 @@ function splitImplicitQuantityStarts(part: string): string[] {
         startsContainerItem(normalizedWords, index) &&
         endsWithExplicitMeasurement(normalizedWords, previousIndex)
       ) {
-        return [
-          words.slice(0, previousIndex).join(" "),
-          ...splitImplicitQuantityStarts(words.slice(previousIndex).join(" ")),
-        ];
+        parts.push(words.slice(start, previousIndex).join(" "));
+        start = previousIndex;
       }
       continue;
     }
     if (previous === "coma" || previous === "punto") {
       continue;
     }
-    if (isInsideNumber(normalizedWords, index)) continue;
+    if (insideNumbers.has(index)) continue;
     if (!startsQuantifiedItem(normalizedWords, index)) continue;
-    return [
-      words.slice(0, index).join(" "),
-      ...splitImplicitQuantityStarts(words.slice(index).join(" ")),
-    ];
+    parts.push(words.slice(start, index).join(" "));
+    start = index;
   }
-  return [part];
+  parts.push(words.slice(start).join(" "));
+  return parts;
 }
 
 function startsContainerItem(words: readonly string[], index: number): boolean {
@@ -164,14 +212,7 @@ function startsQuantifiedItem(
     return cursor < words.length;
   }
 
-  return KNOWN_BARE_PRODUCTS.has(quantityWord);
-}
-
-function normalize(value: string): string {
-  return value
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase();
+  return PRODUCT_START_WORDS.has(quantityWord);
 }
 
 function nextMeaningfulIndex(words: readonly string[], start: number): number {
@@ -195,17 +236,17 @@ function isBoundaryNoise(token: string): boolean {
   return isSpeechFiller(token) || SPEECH_PREAMBLE.has(token);
 }
 
-function isInsideNumber(
-  words: readonly string[],
-  targetIndex: number,
-): boolean {
-  for (let index = 0; index < targetIndex; index += 1) {
+function numberInteriors(words: readonly string[]): Set<number> {
+  const interior = new Set<number>();
+  for (let index = 0; index < words.length; index += 1) {
     const number = parseNumberAt(words, index);
-    if (number !== undefined && index + number.consumed > targetIndex) {
-      return true;
+    if (number) {
+      for (let offset = 1; offset < number.consumed; offset += 1)
+        interior.add(index + offset);
+      index += number.consumed - 1;
     }
   }
-  return false;
+  return interior;
 }
 
 const SPEECH_PREAMBLE = new Set([
@@ -234,16 +275,15 @@ const SPEECH_PREAMBLE = new Set([
 
 function replaceSpokenSeparators(text: string): string {
   const normalizedWords = text.trim().split(/\s+/).map(normalize);
+  const insideNumbers = numberInteriors(normalizedWords);
+  const positions = [...text.matchAll(/\S+/g)].map((match) => match.index);
+  let wordIndex = 0;
   return text.replace(
     /\b(?:coma|punto|pausa)\b/gi,
     (separator, offset: number) => {
-      const targetIndex = text
-        .slice(0, offset)
-        .trim()
-        .split(/\s+/)
-        .filter(Boolean).length;
+      while ((positions[wordIndex] ?? Infinity) < offset) wordIndex += 1;
       return separator.toLocaleLowerCase("es") !== "pausa" &&
-        isInsideNumber(normalizedWords, targetIndex)
+        insideNumbers.has(wordIndex)
         ? separator
         : "|";
     },

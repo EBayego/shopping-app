@@ -38,9 +38,15 @@ set price_refresh_interval_minutes = 4320,
 where singleton;
 ```
 
-`provider_job_schedules` contiene los scopes `provider + tipo + código postal`.
-El dispatcher descubre scopes a partir de listas de compra y mercados conocidos.
-También se pueden crear explícitamente, por ejemplo:
+`provider_job_schedules` conserva la configuración de cada provider, tipo de
+trabajo y código postal. Al despachar, Mercadona agrupa los códigos verificados
+por almacén y Eroski usa un solo trabajo para su tienda pública. DIA y Alcampo
+mantienen sus trabajos por código postal. En Mercadona, un código nuevo o
+verificado hace siete días o más se vuelve a resolver. Si el almacén resuelto
+ya tiene un catálogo completo dentro de su cadencia, se reutiliza.
+
+El dispatcher descubre códigos a partir de listas y mercados conocidos. Los
+scopes individuales también se pueden crear explícitamente:
 
 ```sql
 insert into public.provider_job_schedules (
@@ -54,14 +60,18 @@ on conflict (retailer_id, request_type, postal_code) do nothing;
 
 En cada tick, los refreshes de precio seleccionan productos de listas activas,
 ofertas stale/very-stale y productos indicados en solicitudes manuales usando
-la política de frescura existente. Un catálogo completo solo se descarga cuando
-vence su cadencia de catálogo; no se descarga en cada tick.
+la política de frescura. Cuando están en curso o listos para ejecutarse ambos
+trabajos del mismo mercado, el catálogo tiene prioridad. El refresco programado
+omite las ofertas que ya cubrió un catálogo completo o un refresco programado
+reciente. Las solicitudes manuales conservan su selección explícita.
 
 El pulso diario atiende solicitudes manuales y reintentos en el siguiente tick,
 aunque su delay configurado sea de 15 minutos. No se garantiza ejecución exacta
 a las 72 horas: un retraso o fallo de GitHub Actions desplaza el siguiente tick.
-Los precios pueden tener tres días de antigüedad; se conserva la política real
-de frescura y sus avisos. No se modifica `observed_at` para aparentar frescura.
+El aviso de precio desactualizado empieza a los 14 días y el de precio muy
+antiguo a los 30 días. Se conserva el `observed_at` de cada observación.
+Aplica las migraciones de ingesta y frescura antes de ejecutar el worker
+actualizado en Supabase remoto.
 
 ## Retención y liberación de espacio
 

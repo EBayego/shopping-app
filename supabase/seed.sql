@@ -30,8 +30,8 @@ insert into public.retailer_products (
 )
 values
   ('d3000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000001', 'demo-dia-leche-semi-1l', 'Leche semidesnatada DIA 1 l', 'DIA Láctea', 1, 'l', 1, 1, 'Lácteos', '{"fixture":true}', now(), now(), true),
-  ('d3000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000002', 'd1000000-0000-4000-8000-000000000002', 'demo-mercadona-leche-semi-1l', 'Leche semidesnatada Hacendado 1 l', 'Hacendado', 1, 'l', 1, 1, 'Lácteos', '{"fixture":true}', now() - interval '7 hours', now(), true),
-  ('d3000000-0000-4000-8000-000000000003', '00000000-0000-4000-8000-000000000003', 'd1000000-0000-4000-8000-000000000003', 'demo-alcampo-leche-semi-1l', 'Leche semidesnatada Auchan 1 l', 'Auchan', 1, 'l', 1, 1, 'Lácteos', '{"fixture":true}', now() - interval '30 hours', now(), true),
+  ('d3000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000002', 'd1000000-0000-4000-8000-000000000002', 'demo-mercadona-leche-semi-1l', 'Leche semidesnatada Hacendado 1 l', 'Hacendado', 1, 'l', 1, 1, 'Lácteos', '{"fixture":true}', now() - interval '15 days', now(), true),
+  ('d3000000-0000-4000-8000-000000000003', '00000000-0000-4000-8000-000000000003', 'd1000000-0000-4000-8000-000000000003', 'demo-alcampo-leche-semi-1l', 'Leche semidesnatada Auchan 1 l', 'Auchan', 1, 'l', 1, 1, 'Lácteos', '{"fixture":true}', now() - interval '30 days', now(), true),
   ('d3000000-0000-4000-8000-000000000004', '00000000-0000-4000-8000-000000000004', 'd1000000-0000-4000-8000-000000000004', 'demo-eroski-leche-semi-1l', 'Leche semidesnatada Eroski 1 l', 'Eroski', 1, 'l', 1, 1, 'Lácteos', '{"fixture":true}', now(), now(), true)
 on conflict (id) do update
 set name = excluded.name,
@@ -48,8 +48,8 @@ insert into public.product_offers (
 )
 values
   ('d4000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000001', 'd3000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000001', 1.09, 0.95, 0.95, 'l', 'fixed_price', 'Precio demo promocional', false, true, now()),
-  ('d4000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000002', 'd3000000-0000-4000-8000-000000000002', 'd1000000-0000-4000-8000-000000000002', 1.02, null, 1.02, 'l', null, null, false, true, now() - interval '7 hours'),
-  ('d4000000-0000-4000-8000-000000000003', '00000000-0000-4000-8000-000000000003', 'd3000000-0000-4000-8000-000000000003', 'd1000000-0000-4000-8000-000000000003', 1.15, 0.89, 0.89, 'l', 'membership', 'Precio demo con club', true, true, now() - interval '30 hours'),
+  ('d4000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000002', 'd3000000-0000-4000-8000-000000000002', 'd1000000-0000-4000-8000-000000000002', 1.02, null, 1.02, 'l', null, null, false, true, now() - interval '15 days'),
+  ('d4000000-0000-4000-8000-000000000003', '00000000-0000-4000-8000-000000000003', 'd3000000-0000-4000-8000-000000000003', 'd1000000-0000-4000-8000-000000000003', 1.15, 0.89, 0.89, 'l', 'membership', 'Precio demo con club', true, true, now() - interval '30 days'),
   ('d4000000-0000-4000-8000-000000000004', '00000000-0000-4000-8000-000000000004', 'd3000000-0000-4000-8000-000000000004', 'd1000000-0000-4000-8000-000000000004', 1.05, null, 1.05, 'l', null, null, false, false, now())
 on conflict (retailer_product_id, market_id) do update
 set normal_price = excluded.normal_price,

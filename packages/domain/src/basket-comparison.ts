@@ -207,7 +207,7 @@ function buildLine(
       candidate.classificationAccepted &&
       candidate.classificationConfidence !== "LOW" &&
       matchesPreference(intent.brandPreference, candidate.brand) &&
-      matchesPreference(intent.variant, candidate.productName),
+      matchesVariantPreference(intent.variant, candidate.productName),
   );
   if (eligible.length === 0) return unmatchedLine(intent, "NO_CONFIDENT_MATCH");
 
@@ -488,6 +488,30 @@ function matchesPreference(
   if (candidate === undefined) return false;
   return normalizeComparable(candidate).includes(
     normalizeComparable(preference),
+  );
+}
+
+function matchesVariantPreference(
+  preference: string | undefined,
+  candidate: string,
+): boolean {
+  if (preference === undefined) return true;
+  const supplied = ` ${normalizeComparable(candidate)
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()} `;
+  // Preserve negation and multiword attributes while allowing independent
+  // attributes to appear in a different order on the retailer's label.
+  const requirements: string[] = [];
+  const remaining = normalizeComparable(preference).replace(
+    /\b(?:sin (?:lactosa|gluten|azucar)|con azucar|en aceite de oliva|al natural|virgen extra)\b/g,
+    (phrase) => {
+      requirements.push(phrase);
+      return " ";
+    },
+  );
+  requirements.push(...(remaining.match(/[a-z0-9]+/g) ?? []));
+  return requirements.every((requirement) =>
+    supplied.includes(` ${requirement} `),
   );
 }
 

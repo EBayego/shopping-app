@@ -3,6 +3,7 @@ import {
   type BasketIntent,
   type BasketOfferCandidate,
 } from "./basket-comparison.ts";
+import { matchesProductLink } from "./product-link-matching.ts";
 
 export interface AutomaticProductLinkChoice {
   intentId: string;
@@ -39,6 +40,20 @@ export function planAutomaticProductLinks(
       plan.preservedManual++;
       continue;
     }
+    const name = intent.normalizedName ?? intent.name;
+    const query = [name, intent.variant, intent.brandPreference]
+      .filter(Boolean)
+      .join(" ");
+    // Generic meat can be explored manually. Automatic linking needs a species.
+    if (
+      intent.conceptName === "carne" &&
+      !/\b(?:pollo|pavo|cerdo|ternera|vacuno|cordero|conejo|pato|buey)\b/i.test(
+        query,
+      )
+    ) {
+      plan.unresolvedIds.push(intent.id);
+      continue;
+    }
     const eligible = (candidatesByIntent.get(intent.id) ?? []).filter(
       (candidate) =>
         candidate.intentId === intent.id &&
@@ -53,11 +68,10 @@ export function planAutomaticProductLinks(
         (intent.variant !== undefined ||
           intent.brandPreference !== undefined ||
           candidate.standard) &&
-        coversWords(
-          intent.normalizedName ?? intent.name,
-          candidate.productName,
-          intent.conceptName,
-        ),
+        matchesProductLink(query, {
+          name: candidate.productName,
+          brand: candidate.brand,
+        }),
     );
     // A generic mass/volume product needs a reference amount before comparing packs.
     const comparable = eligible
@@ -120,52 +134,4 @@ export function planAutomaticProductLinks(
     });
   }
   return plan;
-}
-
-function coversWords(
-  request: string,
-  product: string,
-  conceptName?: string,
-): boolean {
-  const words = (text: string) =>
-    text
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .toLowerCase()
-      .split(/[^a-z0-9]+/)
-      .filter(
-        (word) =>
-          word.length > 1 &&
-          ![
-            "de",
-            "del",
-            "la",
-            "el",
-            "los",
-            "las",
-            "para",
-            "un",
-            "una",
-          ].includes(word),
-      )
-      .map((word) => (word.endsWith("s") ? word.slice(0, -1) : word))
-      .map((word) => (word === "banana" ? "platano" : word));
-  const requested = words(request);
-  const supplied = new Set(words(product));
-  if (
-    conceptName === "carne" &&
-    !requested.some((word) =>
-      ["pollo", "pavo", "cerdo", "ternera", "vacuno"].includes(word),
-    )
-  )
-    return false;
-  // Accepted classifications identify generic pasta sold as "macarrones".
-  // Specific user wording still has to occur in the candidate product name.
-  if (
-    conceptName &&
-    conceptName !== "carne" &&
-    requested.join(" ") === words(conceptName).join(" ")
-  )
-    return true;
-  return requested.length > 0 && requested.every((word) => supplied.has(word));
 }

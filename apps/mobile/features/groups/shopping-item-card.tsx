@@ -1,10 +1,11 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
+import { classifyOfferFreshness } from "@shopping-app/domain";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useThemedStyles, useTheme } from "../theme/theme-context";
 import type { ThemeColors } from "../../lib/theme";
 import {
-  formatObservedAge,
   formatPrice,
+  formatProductPackage,
   freshnessLabel,
 } from "../search/formatting";
 import { formatShoppingIntent } from "./intent-formatting";
@@ -31,11 +32,42 @@ export function ShoppingItemCard({
   const { colors } = useTheme();
   const display = formatShoppingIntent(intent);
   const link = readProductLink(intent.product_link);
-  const ageHours = link
-    ? (Date.now() - new Date(link.observedAt).getTime()) / 3_600_000
-    : 0;
-  const stale = freshnessLabel(
-    ageHours >= 24 ? "VERY_STALE" : ageHours >= 6 ? "STALE" : "FRESH",
+  const observedAt = link ? new Date(link.observedAt) : undefined;
+  const veryStale =
+    observedAt !== undefined &&
+    Number.isFinite(observedAt.getTime()) &&
+    classifyOfferFreshness(observedAt, new Date()) === "VERY_STALE";
+  const packageLabel = formatProductPackage(link ?? undefined);
+  const notices = [
+    veryStale ? freshnessLabel("VERY_STALE") : null,
+    link?.approximate ? "Precio orientativo" : null,
+    link && !retailerEnabled ? "Supermercado desactivado" : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const description = (
+    <>
+      <Text style={styles.title}>{display.title}</Text>
+      <Text style={styles.quantity}>
+        {display.quantity}
+        {display.unit ? ` ${display.unit}` : ""}
+      </Text>
+      {link ? (
+        <View style={styles.linkInfo}>
+          <Text style={styles.linkName}>{link.productName}</Text>
+          <Text style={styles.price}>
+            {link.retailerName} · {formatPrice(link.price)}
+          </Text>
+          {packageLabel ? (
+            <Text style={styles.meta}>{packageLabel}</Text>
+          ) : null}
+          {link.source === "manual" ? (
+            <Text style={styles.meta}>Elegido por ti</Text>
+          ) : null}
+          {notices ? <Text style={styles.meta}>{notices}</Text> : null}
+        </View>
+      ) : null}
+    </>
   );
   return (
     <View style={styles.card}>
@@ -52,11 +84,18 @@ export function ShoppingItemCard({
           <Ionicons color={colors.primary} name="link-outline" size={20} />
         </Pressable>
       </View>
-      <Text style={styles.title}>{display.title}</Text>
-      <Text style={styles.quantity}>
-        {display.quantity}
-        {display.unit ? ` ${display.unit}` : ""}
-      </Text>
+      {link ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityHint="Abre Enlazar producto"
+          onPress={onLink}
+          style={styles.description}
+        >
+          {description}
+        </Pressable>
+      ) : (
+        <View style={styles.description}>{description}</View>
+      )}
       <View style={styles.quantityRow}>
         <Pressable
           accessibilityRole="button"
@@ -75,44 +114,6 @@ export function ShoppingItemCard({
           <Text style={styles.quantitySymbol}>+</Text>
         </Pressable>
       </View>
-      {link ? (
-        <View style={styles.linkInfo}>
-          <Text style={styles.linkName}>{link.productName}</Text>
-          <Text style={styles.price}>
-            {link.retailerName} · {formatPrice(link.price)}
-          </Text>
-          {link.packageSize && link.packageUnit ? (
-            <Text style={styles.meta}>
-              {link.packageCount && link.packageCount > 1
-                ? `${link.packageCount} × `
-                : ""}
-              {link.packageSize} {link.packageUnit}
-            </Text>
-          ) : null}
-          {link.referenceAmount && link.referenceUnit ? (
-            <Text style={styles.meta}>
-              Comparado para {link.referenceAmount} {link.referenceUnit}
-            </Text>
-          ) : null}
-          <Text style={styles.meta}>
-            {link.source === "automatic"
-              ? "Enlace automático"
-              : "Elegido por ti"}
-          </Text>
-          <Text style={styles.meta}>{formatObservedAge(link.observedAt)}</Text>
-          {stale || link.approximate || !retailerEnabled ? (
-            <Text style={styles.meta}>
-              {[
-                stale,
-                link.approximate ? "Precio orientativo" : null,
-                !retailerEnabled ? "Supermercado desactivado" : null,
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            </Text>
-          ) : null}
-        </View>
-      ) : null}
       <View style={styles.actions}>
         <Pressable
           accessibilityRole="button"
@@ -175,7 +176,8 @@ const createStyles = (colors: ThemeColors) =>
       fontSize: 12,
       fontWeight: "600",
     },
-    linkInfo: { gap: 4 },
+    description: { gap: 4 },
+    linkInfo: { gap: 2 },
     linkName: { color: colors.muted, fontSize: 12, lineHeight: 17 },
     price: {
       color: colors.primary,

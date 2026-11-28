@@ -62,6 +62,34 @@ describe("automatic product links", () => {
       ).choices,
     ).toHaveLength(0);
   });
+  it("keeps prepared pasta out of generic automatic links and admits an explicit chicken request", () => {
+    const pasta = {
+      ...intent,
+      name: "pasta",
+      normalizedName: "pasta",
+      conceptName: "pasta",
+      requestedUnit: "kg" as const,
+    };
+    const plain = offer("plain", 2, {
+      productName: "Pasta fideo cabellín",
+      packageUnit: "kg",
+    });
+    const chicken = offer("chicken", 1, {
+      productName: "Pasta con pollo al pesto",
+      packageUnit: "kg",
+    });
+    const alternatives = [chicken, plain];
+
+    expect(
+      planAutomaticProductLinks([pasta], alternatives).choices[0]?.productId,
+    ).toBe("plain");
+    expect(
+      planAutomaticProductLinks(
+        [{ ...pasta, variant: "con pollo" }],
+        alternatives,
+      ).choices[0]?.productId,
+    ).toBe("chicken");
+  });
   it("requires an animal type for the broad meat concept", () => {
     const meat = {
       ...intent,
@@ -81,6 +109,26 @@ describe("automatic product links", () => {
         ],
       ).choices,
     ).toHaveLength(0);
+  });
+  it("uses plain cuts for chicken even when cheaper dishes mention it", () => {
+    const chicken = {
+      ...intent,
+      name: "pollo",
+      normalizedName: "pollo",
+      conceptName: "carne",
+      requestedUnit: "kg" as const,
+    };
+    const candidates = [
+      offer("broth", 0.5, { productName: "Caldo de pollo", packageUnit: "kg" }),
+      offer("prepared", 1, {
+        productName: "Pechuga de pollo rellena de queso",
+        packageUnit: "kg",
+      }),
+      offer("cut", 3, { productName: "Pechuga de pollo", packageUnit: "kg" }),
+    ];
+    expect(
+      planAutomaticProductLinks([chicken], candidates).choices[0]?.productId,
+    ).toBe("cut");
   });
   it("compares the cost covering the requested amount across stores and pack sizes", () => {
     const plan = planAutomaticProductLinks(

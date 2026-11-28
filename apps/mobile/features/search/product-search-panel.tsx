@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { matchesProductLink } from "@shopping-app/domain";
 import {
   ActivityIndicator,
   Image,
@@ -10,6 +11,7 @@ import {
 
 import { AppButton } from "../../components/app-button";
 import { AppInput } from "../../components/app-input";
+import type { ProductLink } from "../groups/product-links";
 import { useThemedStyles, useTheme } from "../theme/theme-context";
 import { getErrorMessage } from "../../lib/errors";
 import { spacing, type ThemeColors } from "../../lib/theme";
@@ -17,6 +19,7 @@ import {
   formatObservedAge,
   formatPrice,
   formatPricePerUnit,
+  formatProductPackage,
   freshnessLabel,
   resultBrand,
   resultFormat,
@@ -28,6 +31,8 @@ import type { ProductSearchOffer, ProductSearchResult } from "./types";
 interface ProductSearchPanelProps {
   mode?: "add" | "link";
   initialQuery?: string;
+  selectedLink?: ProductLink | undefined;
+  onRemoveLink?: (() => void) | undefined;
   onSelectOffer?:
     | ((result: ProductSearchResult, offer: ProductSearchOffer) => void)
     | undefined;
@@ -43,6 +48,8 @@ interface ProductSearchPanelProps {
 export function ProductSearchPanel({
   mode = "add",
   initialQuery = "",
+  selectedLink,
+  onRemoveLink,
   onSelectOffer,
   shoppingListId,
   adding,
@@ -57,6 +64,11 @@ export function ProductSearchPanel({
   const [query, setQuery] = useState(initialQuery);
   const debouncedQuery = useDebouncedValue(query.trim(), 350);
   const search = useProductSearchQuery(shoppingListId, debouncedQuery);
+  const results =
+    mode === "link" && search.data
+      ? linkResults(search.data, debouncedQuery, selectedLink)
+      : search.data;
+  const selectedFormat = formatProductPackage(selectedLink);
 
   return (
     <View style={styles.panel}>
@@ -90,6 +102,43 @@ export function ProductSearchPanel({
         value={query}
       />
 
+      {mode === "link" && selectedLink ? (
+        <View style={[styles.card, styles.selectedCard]}>
+          <Text
+            accessibilityState={{ selected: true }}
+            style={styles.selectedLabel}
+          >
+            ✓ Seleccionado
+          </Text>
+          <View style={styles.productHeader}>
+            {selectedLink.imageUrl ? (
+              <Image
+                source={{ uri: selectedLink.imageUrl }}
+                style={styles.image}
+              />
+            ) : null}
+            <View style={styles.productCopy}>
+              <Text style={styles.productName}>{selectedLink.productName}</Text>
+              <Text style={styles.meta}>
+                {selectedLink.retailerName} · {formatPrice(selectedLink.price)}
+              </Text>
+              {selectedFormat ? (
+                <Text style={styles.meta}>{selectedFormat}</Text>
+              ) : null}
+            </View>
+          </View>
+          {onRemoveLink ? (
+            <AppButton
+              disabled={adding}
+              onPress={onRemoveLink}
+              tone="secondary"
+            >
+              Quitar enlace
+            </AppButton>
+          ) : null}
+        </View>
+      ) : null}
+
       {mode === "add" && query.trim().length > 0 ? (
         <AppButton
           disabled={adding}
@@ -118,18 +167,20 @@ export function ProductSearchPanel({
             Reintentar búsqueda
           </AppButton>
         </View>
-      ) : search.data?.length === 0 ? (
+      ) : results?.length === 0 ? (
         <View style={styles.stateBox}>
           <Text style={styles.title}>Sin resultados de catálogo</Text>
           <Text style={styles.hint}>
             {mode === "link"
-              ? "Prueba otro nombre o conserva el artículo sin enlazar."
+              ? selectedLink
+                ? "Prueba otro nombre para buscar alternativas."
+                : "Prueba otro nombre o conserva el artículo sin enlazar."
               : "Puedes añadir el texto como item libre y completarlo después."}
           </Text>
         </View>
       ) : (
         <View style={styles.results}>
-          {search.data?.map((result, index) => (
+          {results?.map((result, index) => (
             <ProductResultCard
               key={
                 result.concept?.id ?? result.retailerProducts[0]?.id ?? index
@@ -151,6 +202,34 @@ export function ProductSearchPanel({
   );
 }
 
+function linkResults(
+  results: readonly ProductSearchResult[],
+  query: string,
+  selectedLink: ProductLink | undefined,
+): ProductSearchResult[] {
+  return results.flatMap((result) => {
+    const offers = result.offers.filter(
+      (offer) =>
+        !(
+          selectedLink &&
+          offer.retailerProduct.id === selectedLink.productId &&
+          offer.market.id === selectedLink.marketId
+        ) && matchesProductLink(query, offer.retailerProduct),
+    );
+    if (offers.length === 0) return [];
+    const productIds = new Set(offers.map((offer) => offer.retailerProduct.id));
+    return [
+      {
+        ...result,
+        offers,
+        retailerProducts: result.retailerProducts.filter(({ id }) =>
+          productIds.has(id),
+        ),
+      },
+    ];
+  });
+}
+
 function ProductResultCard({
   mode,
   onSelectOffer,
@@ -169,11 +248,13 @@ function ProductResultCard({
   onSelect: (result: ProductSearchResult) => void;
 }) {
   const styles = useThemedStyles(createStyles);
-  const imageUrl = result.retailerProducts.find(
-    (product) => product.imageUrl,
-  )?.imageUrl;
-  const brand = resultBrand(result);
-  const format = resultFormat(result);
+  const featured =
+    result.retailerProducts.find((product) => product.imageUrl) ??
+    result.retailerProducts[0];
+  const imageUrl = featured?.imageUrl;
+  const brand = mode === "link" ? featured?.brand : resultBrand(result);
+  const format =
+    mode === "link" ? formatProductPackage(featured) : resultFormat(result);
   const hasOldOffer = result.offers.some(
     (offer) => offer.freshness !== "FRESH",
   );
@@ -330,6 +411,16 @@ const createStyles = (colors: ThemeColors) =>
       borderRadius: 14,
       padding: spacing.md,
       gap: spacing.md,
+    },
+    selectedCard: {
+      backgroundColor: colors.successBackground,
+      borderColor: colors.primary,
+      borderWidth: 2,
+    },
+    selectedLabel: {
+      color: colors.primary,
+      fontWeight: "700",
+      alignSelf: "flex-end",
     },
     productHeader: { flexDirection: "row", gap: spacing.md },
     productCopy: { flex: 1, gap: spacing.xs },

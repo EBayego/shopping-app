@@ -47,6 +47,12 @@ describe("parseShoppingIntents", () => {
           requestedUnit: "kg",
           totalAmount: 0.5,
           confidence: "HIGH",
+          localConfidence: {
+            product: "HIGH",
+            quantity: "HIGH",
+            attributes: "HIGH",
+            segmentation: "HIGH",
+          },
         },
       ]);
     });
@@ -312,7 +318,7 @@ describe("parseShoppingIntents", () => {
       expect(parseShoppingIntents("pan de leche")).toHaveLength(1);
       expect(parseShoppingIntents("dos coca cola zero")).toHaveLength(1);
       expect(parseShoppingIntents("aceite de oliva virgen extra")).toHaveLength(
-        0,
+        1,
       );
     });
 
@@ -358,6 +364,12 @@ describe("parseShoppingIntents", () => {
         rawText: "pan",
         product: "pan",
         confidence: "MEDIUM",
+        localConfidence: {
+          product: "HIGH",
+          quantity: "MEDIUM",
+          attributes: "HIGH",
+          segmentation: "HIGH",
+        },
       });
     });
   });

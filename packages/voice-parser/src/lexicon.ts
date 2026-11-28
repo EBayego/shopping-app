@@ -1,4 +1,6 @@
-import type { ShoppingIntentUnit } from "./types.ts";
+import { PRODUCT_CONCEPT_VOCABULARY } from "./product-vocabulary.generated.ts";
+import { normalize } from "./text.ts";
+import type { ShoppingIntentUnit, ShoppingPackageType } from "./types.ts";
 
 export const UNIT_ALIASES: Readonly<Record<string, ShoppingIntentUnit>> = {
   g: "g",
@@ -54,6 +56,47 @@ export const CONTAINER_ALIASES: Readonly<Record<string, ShoppingIntentUnit>> = {
   tarros: "pack",
   tubo: "pack",
   tubos: "pack",
+  brick: "pack",
+  bricks: "pack",
+  tarrina: "pack",
+  tarrinas: "pack",
+};
+
+export const CONTAINER_TYPES: Readonly<Record<string, ShoppingPackageType>> = {
+  bandeja: "tray",
+  bandejas: "tray",
+  bolsa: "bag",
+  bolsas: "bag",
+  bote: "jar",
+  botes: "jar",
+  botella: "bottle",
+  botellas: "bottle",
+  brik: "carton",
+  briks: "carton",
+  brick: "carton",
+  bricks: "carton",
+  carton: "carton",
+  cartones: "carton",
+  caja: "box",
+  cajas: "box",
+  garrafa: "jug",
+  garrafas: "jug",
+  lata: "can",
+  latas: "can",
+  malla: "bag",
+  mallas: "bag",
+  pack: "pack",
+  packs: "pack",
+  paquete: "pack",
+  paquetes: "pack",
+  saco: "bag",
+  sacos: "bag",
+  tarro: "jar",
+  tarros: "jar",
+  tubo: "tube",
+  tubos: "tube",
+  tarrina: "tub",
+  tarrinas: "tub",
 };
 
 export const COLLECTIVE_QUANTITIES: Readonly<Record<string, number>> = {
@@ -102,6 +145,30 @@ const VARIANTS: readonly (readonly [readonly string[], string])[] = [
   [["ecologico"], "ecológico"],
   [["ecologica"], "ecológico"],
 ];
+
+const CONTEXTUAL_VARIANTS = [
+  { heads: ["arroz"], phrase: ["basmati"], value: "basmati" },
+  { heads: ["arroz"], phrase: ["bomba"], value: "bomba" },
+  { heads: ["arroz"], phrase: ["vaporizado"], value: "vaporizado" },
+  { heads: ["aceite"], phrase: ["virgen", "extra"], value: "virgen extra" },
+  { heads: ["aceite"], phrase: ["virgen"], value: "virgen" },
+] as const;
+
+interface VariantEntry {
+  phrase: readonly string[];
+  value: string;
+  heads?: readonly string[];
+}
+const variantIndex = new Map<string, VariantEntry[]>();
+for (const entry of [
+  ...VARIANTS.map(([phrase, value]): VariantEntry => ({ phrase, value })),
+  ...CONTEXTUAL_VARIANTS,
+].sort((a, b) => b.phrase.length - a.phrase.length)) {
+  const head = entry.phrase[0];
+  const entries = variantIndex.get(head) ?? [];
+  entries.push(entry);
+  variantIndex.set(head, entries);
+}
 
 export const KNOWN_BARE_PRODUCTS = new Set([
   "aceituna",
@@ -153,7 +220,70 @@ export const KNOWN_BARE_PRODUCTS = new Set([
   "yogures",
 ]);
 
-export const ADJACENT_STAPLES = new Set(["pan", "huevos", "leche"]);
+export const PRODUCT_ALIASES = new Set<string>([
+  ...KNOWN_BARE_PRODUCTS,
+  ...PRODUCT_CONCEPT_VOCABULARY.flatMap((concept) => [...concept.aliases]),
+  "coca cola",
+  "aceite de oliva",
+  "judias verdes",
+  "judia verde",
+]);
+export const PRODUCT_START_WORDS = new Set(
+  [...PRODUCT_ALIASES].map((alias) => alias.split(" ")[0] ?? ""),
+);
+
+export function isKnownProduct(product: string): boolean {
+  return PRODUCT_ALIASES.has(normalize(product));
+}
+
+export interface VariantMatch extends LexiconMatch {
+  start: number;
+}
+
+// Longest phrases first, then consume non-overlapping spans in spoken order.
+export function findVariants(
+  tokens: readonly string[],
+  productHead = tokens[0],
+): VariantMatch[] {
+  const matches: VariantMatch[] = [];
+  for (let start = 0; start < tokens.length; start += 1) {
+    const entry = variantIndex
+      .get(tokens[start] ?? "")
+      ?.find(
+        (entry) =>
+          (!entry.heads || entry.heads.some((head) => head === productHead)) &&
+          entry.phrase.every(
+            (token, offset) => tokens[start + offset] === token,
+          ),
+      );
+    if (!entry) continue;
+    matches.push({ start, length: entry.phrase.length, value: entry.value });
+    start += entry.phrase.length - 1;
+  }
+  return matches;
+}
+
+export function isAttributeContinuation(
+  product: string,
+  next: readonly string[],
+): boolean {
+  const matches = findVariants(next, product.split(" ")[0]);
+  return (
+    matches.length > 0 &&
+    matches.reduce((sum, match) => sum + match.length, 0) === next.length
+  );
+}
+
+export const SHOPPING_SPEECH_CONTEXT: readonly string[] = [
+  ...new Set([
+    ...PRODUCT_ALIASES,
+    ...Object.keys(UNIT_ALIASES),
+    ...Object.keys(CONTAINER_TYPES),
+    ...Object.keys(COLLECTIVE_QUANTITIES),
+    ...BRANDS.map(([, brand]) => brand),
+    ...VARIANTS.map(([, variant]) => variant),
+  ]),
+];
 
 export function findBrand(tokens: readonly string[]): LexiconMatch | undefined {
   return findLexiconMatch(tokens, BRANDS);

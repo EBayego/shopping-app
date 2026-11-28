@@ -104,7 +104,24 @@ export class PriceRefreshPipeline {
     });
     try {
       const candidates = await this.store.listPriceRefreshCandidates(session);
-      const selected = selection.select(candidates, request.productIds);
+      const scheduled =
+        request.coverageSince !== undefined && !request.productIds?.length;
+      const coverageStart =
+        scheduled && request.coverageSince !== undefined
+          ? await this.store.findRecentObservationStart?.(
+              session,
+              request.coverageSince,
+              true,
+            )
+          : undefined;
+      const selected = selection
+        .select(candidates, request.productIds)
+        .filter(
+          ({ offerObservedAt }) =>
+            coverageStart === undefined ||
+            offerObservedAt === undefined ||
+            offerObservedAt < coverageStart,
+        );
       await this.strategy.prepareRefresh(
         selected.map((candidate) => candidate.retailerProductExternalId),
         market,
@@ -188,6 +205,7 @@ export class PriceRefreshPipeline {
         health,
         status,
         {
+          ...(scheduled ? { scheduled } : {}),
           attempted: selected.length,
           failed: failures.length,
           retired: retiredProductIds.length,

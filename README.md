@@ -193,6 +193,9 @@ pausas: `docs/ingestion-scheduler.md`.
 
 ## Mobile, deep links y voz
 
+La interpretación con AI desactivado, su vocabulario compartido y los comandos de
+evaluación se describen en [Interpretación local de voz](docs/local-voice-parser.md).
+
 `apps/mobile/app.config.ts` valida la variante, configura identifiers, scheme,
 icon/splash placeholder y permisos iOS/Android. Las invitaciones nuevas usan seis
 cifras y enlaces `https://shoppingapp.ebia.cloud/join/CODE`, con siete días de

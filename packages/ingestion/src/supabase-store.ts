@@ -68,7 +68,7 @@ export class SupabaseIngestionStore implements PriceRefreshStore {
     const row = rows[0];
     if (row === undefined) throw new Error("Market upsert returned no row");
     await this.request(
-      "/rest/v1/retailer_market_postal_codes?on_conflict=market_id%2Cpostal_code",
+      "/rest/v1/retailer_market_postal_codes?on_conflict=retailer_id%2Cpostal_code",
       {
         method: "POST",
         headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
@@ -76,6 +76,7 @@ export class SupabaseIngestionStore implements PriceRefreshStore {
           retailer_id: retailerId,
           market_id: row.id,
           postal_code: market.postalCode,
+          verified_at: new Date().toISOString(),
         }),
       },
     );
@@ -192,6 +193,35 @@ export class SupabaseIngestionStore implements PriceRefreshStore {
     const row = rows[0];
     if (row === undefined) throw new Error("Sync run insert returned no row");
     return row.id;
+  }
+
+  async findRecentObservationStart(
+    scope: IngestionScope,
+    since: Date,
+    includeScheduledPriceRefresh = false,
+  ): Promise<Date | undefined> {
+    const criteria = new URLSearchParams({
+      select: "started_at",
+      retailer_id: `eq.${scope.retailerId}`,
+      market_id: `eq.${scope.marketId}`,
+      status: "eq.succeeded",
+      offers_seen: "gt.0",
+      started_at: `gte.${since.toISOString()}`,
+      order: "started_at.desc",
+      limit: "1",
+    });
+    const fullCatalog =
+      "and(sync_type.eq.catalog_sync,metadata->>fullCatalog.eq.true)";
+    const scheduledPrices =
+      "and(sync_type.eq.price_refresh,metadata->>scheduled.eq.true)";
+    criteria.set(
+      "or",
+      `(${includeScheduledPriceRefresh ? `${fullCatalog},${scheduledPrices}` : fullCatalog})`,
+    );
+    const [run] = await this.request<Array<{ started_at: string }>>(
+      `/rest/v1/provider_sync_runs?${criteria.toString()}`,
+    );
+    return run === undefined ? undefined : new Date(run.started_at);
   }
 
   async upsertProducts(

@@ -34,4 +34,10 @@ export interface ShoppingIntentDraft {
   source?: "AI";
   needsReview?: boolean;
   reviewReason?: string;
+  localConfidence?: {
+    product: ShoppingIntentConfidence;
+    quantity: ShoppingIntentConfidence;
+    attributes: ShoppingIntentConfidence;
+    segmentation: ShoppingIntentConfidence;
+  };
 }

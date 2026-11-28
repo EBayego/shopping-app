@@ -26,7 +26,7 @@ export class RetailerIngestionPipeline<TRequest extends IngestionRequest> {
 
   constructor(
     private readonly strategy: IngestionStrategy<TRequest>,
-    store: IngestionStore,
+    private readonly store: IngestionStore,
     options: IngestionOptions = {},
   ) {
     const batchSize = positiveInteger(options.batchSize ?? 100, "batchSize");
@@ -76,6 +76,33 @@ export class RetailerIngestionPipeline<TRequest extends IngestionRequest> {
     );
     let counts = { products: 0, offers: 0 };
     try {
+      const fullCatalog = isCompleteCatalogRequest(this.strategy.kind, request);
+      if (
+        fullCatalog &&
+        "coverageSince" in request &&
+        request.coverageSince instanceof Date &&
+        (await this.store.findRecentObservationStart?.(
+          session,
+          request.coverageSince,
+        ))
+      ) {
+        await this.store.finishSyncRun({
+          runId: session.runId,
+          status: "succeeded",
+          finishedAt: this.now(),
+          productsSeen: 0,
+          offersSeen: 0,
+          metadata: { reusedCatalog: true, postalCode: request.postalCode },
+        });
+        this.logger.info("ingestion.catalog_reused", {
+          retailer: market.retailer,
+          marketExternalId: market.externalId,
+        });
+        return {
+          ...resultFromCounts(market, counts, false, "succeeded"),
+          syncRunId: session.runId,
+        };
+      }
       if (this.strategy.collectIncrementally !== undefined) {
         const seenProducts = new Set<string>();
         const seenOffers = new Set<string>();
@@ -127,12 +154,10 @@ export class RetailerIngestionPipeline<TRequest extends IngestionRequest> {
         await flush();
         const health = await this.collectionHealth(market.retailer, collected);
         await this.persistence.complete(session, health, counts, {
-          recordCatalogMisses:
-            collected.status === "succeeded" &&
-            isCompleteCatalogRequest(this.strategy.kind, request),
+          recordCatalogMisses: collected.status === "succeeded" && fullCatalog,
           seenProductExternalIds: [...seenProducts],
           status: collected.status,
-          metadata: collectionMetadata(collected),
+          metadata: { ...collectionMetadata(collected), fullCatalog },
           ...(collected.status === "partial"
             ? {
                 errorMessage: `${collected.failures.length} catalog categories failed`,
@@ -157,11 +182,12 @@ export class RetailerIngestionPipeline<TRequest extends IngestionRequest> {
       };
       const health = await this.collectionHealth(market.retailer, collected);
       await this.persistence.persist(session, observations, health, {
-        recordCatalogMisses:
-          collected.status === "succeeded" &&
-          isCompleteCatalogRequest(this.strategy.kind, request),
+        recordCatalogMisses: collected.status === "succeeded" && fullCatalog,
         status: collected.status,
-        metadata: collectionMetadata(collected),
+        metadata: {
+          ...collectionMetadata(collected),
+          ...(fullCatalog ? { fullCatalog } : {}),
+        },
         ...(collected.status === "partial"
           ? {
               errorMessage: `${collected.failures.length} catalog categories failed`,

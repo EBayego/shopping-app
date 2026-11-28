@@ -77,8 +77,10 @@ export default function BasketComparisonScreen() {
           </View>
           {basket.staleItems > 0 ? (
             <Text style={styles.warning}>
-              ⚠ {basket.staleItems} precio(s) desactualizado(s); VERY_STALE
-              reduce el ranking.
+              ⚠ {basket.staleItems}{" "}
+              {basket.staleItems === 1
+                ? "precio desactualizado"
+                : "precios desactualizados"}
             </Text>
           ) : null}
           {basket.lines.map((line) => (
@@ -126,7 +128,7 @@ function ComparisonLine({ line }: { line: BasketComparisonLine }) {
           </Text>
         ) : null}
         {line.freshness === "VERY_STALE" ? (
-          <Text style={styles.warning}>Precio muy desactualizado</Text>
+          <Text style={styles.warning}>Precio muy antiguo</Text>
         ) : null}
       </View>
       <Text style={styles.linePrice}>

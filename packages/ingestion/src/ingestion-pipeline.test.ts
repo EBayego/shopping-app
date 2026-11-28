@@ -289,6 +289,33 @@ class FakeStore implements IngestionStore {
 }
 
 describe("RetailerIngestionPipeline", () => {
+  it("associates the resolved postal code without fetching a catalog already covered", async () => {
+    const provider = new FakeCatalogProvider();
+    const getCategories = vi.spyOn(provider, "getCategories");
+    const store = Object.assign(new FakeStore(), {
+      findRecentObservationStart: vi.fn().mockResolvedValue(observedAt),
+    });
+    const upsertMarket = vi.spyOn(store, "upsertMarket");
+    const pipeline = new RetailerIngestionPipeline(
+      new CatalogIngestionStrategy(provider),
+      store,
+    );
+
+    const reused = await pipeline.ingest({
+      postalCode: "50009",
+      coverageSince: observedAt,
+    });
+
+    expect(reused).toMatchObject({ status: "succeeded", offersSeen: 0 });
+    expect(upsertMarket).toHaveBeenCalledWith(
+      expect.any(String),
+      provider.market,
+    );
+    expect(getCategories).not.toHaveBeenCalled();
+    await pipeline.ingest({ postalCode: "50009" });
+    expect(getCategories).toHaveBeenCalledOnce();
+  });
+
   it("ingests a SEARCH provider idempotently", async () => {
     const store = new FakeStore();
     const pipeline = new RetailerIngestionPipeline(

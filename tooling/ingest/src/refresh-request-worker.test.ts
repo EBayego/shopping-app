@@ -111,6 +111,42 @@ describe("sanitizeError", () => {
 });
 
 describe("SupabaseRefreshQueue authentication", () => {
+  it.each([
+    ["scheduler", {}, "2026-11-15T10:00:00Z"],
+    [
+      "scheduler",
+      { coverageSince: "2026-11-12T10:00:00Z" },
+      "2026-11-12T10:00:00Z",
+    ],
+    ["operator@example.com", {}, undefined],
+  ])(
+    "passes observation coverage for %s requests",
+    async (requestedBy, metadata, since) => {
+      const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
+        new Response(
+          JSON.stringify([
+            {
+              ...request,
+              requested_by: requestedBy,
+              requested_at: "2026-11-15T10:00:00Z",
+              metadata,
+              retailers: { code: "DIA" },
+            },
+          ]),
+        ),
+      );
+      const queue = new SupabaseRefreshQueue({
+        url: "https://project.supabase.co",
+        secretKey: "sb_secret_test-key",
+        fetch,
+      });
+
+      expect((await queue.claim("worker-1"))?.coverageSince).toEqual(
+        since === undefined ? undefined : new Date(since),
+      );
+    },
+  );
+
   it("uses the opaque backend key only as apikey", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
       new Response("[]", {

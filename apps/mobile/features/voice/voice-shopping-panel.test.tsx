@@ -29,6 +29,54 @@ vi.mock("react-native", () => ({
 }));
 
 describe("VoiceShoppingPanel", () => {
+  it("preserves pauses and native uncertainty when using the local fallback", async () => {
+    const recognize = vi
+      .fn()
+      .mockResolvedValue({
+        transcript: "arroz basmati",
+        segments: ["arroz", "basmati"],
+        needsReview: true,
+      });
+    const aiParser = {
+      parse: vi.fn().mockRejectedValue(new Error("Servicio no disponible")),
+    };
+    const renderer = await renderPanel(
+      serviceReturning("arroz basmati", [], recognize),
+      { aiParser },
+    );
+    await enableAi(renderer);
+    await pressAndFlush(buttonByText(renderer, "Empezar a escuchar"));
+    await pressAndFlush(buttonByText(renderer, "Usar parser local"));
+    expect(inputByLabel(renderer, "Producto").props.value).toBe("Arroz");
+    expect(inputByLabel(renderer, "Variante").props.value).toBe("basmati");
+    expect(resultSelectors(renderer)[0]?.props.accessibilityState).toEqual({
+      checked: false,
+    });
+    expect(screenText(renderer)).toContain("alternativas diferentes");
+  });
+  it("keeps acoustically ambiguous results unselected even if their grammar is clear", async () => {
+    const recognize = vi.fn().mockResolvedValue({
+      transcript: "dos litros de leche",
+      segments: ["dos litros de leche"],
+      needsReview: true,
+    });
+    const renderer = await renderPanel(
+      serviceReturning("dos litros de leche", [], recognize),
+    );
+    expect(resultSelectors(renderer)[0]?.props.accessibilityState).toEqual({
+      checked: false,
+    });
+    expect(screenText(renderer)).toContain("alternativas diferentes");
+  });
+
+  it("retains unknown products for explicit review", async () => {
+    const renderer = await renderPanel(serviceReturning("aguacates"));
+    expect(inputByLabel(renderer, "Producto").props.value).toBe("Aguacates");
+    expect(resultSelectors(renderer)[0]?.props.accessibilityState).toEqual({
+      checked: false,
+    });
+    expect(screenText(renderer)).toContain("vocabulario local");
+  });
   it("shows a successful transcript, preselects HIGH and confirms it", async () => {
     const service = serviceReturning("dos litros de leche semidesnatada");
     const onConfirm = vi.fn().mockResolvedValue(undefined);

@@ -36,6 +36,11 @@ export interface IngestionStore {
   resolveRetailer(retailer: Retailer): Promise<string>;
   upsertMarket(retailerId: string, market: Market): Promise<string>;
   startSyncRun(input: StartSyncRunInput): Promise<string>;
+  findRecentObservationStart?(
+    scope: IngestionScope,
+    since: Date,
+    includeScheduledPriceRefresh?: boolean,
+  ): Promise<Date | undefined>;
   upsertProducts(
     scope: IngestionScope,
     products: readonly RetailerProduct[],
@@ -107,6 +112,7 @@ export interface SearchIngestionRequest extends IngestionRequest {
 
 export interface CatalogIngestionRequest extends IngestionRequest {
   categoryIds?: readonly string[];
+  coverageSince?: Date;
 }
 
 export type IngestionStrategyKind =
@@ -187,6 +193,7 @@ export type PriceRefreshStore = IngestionStore & PriceRefreshCandidateSource;
 
 export interface PriceRefreshRequest extends IngestionRequest {
   productIds?: readonly string[];
+  coverageSince?: Date;
 }
 
 export interface PriceRefreshFailure {

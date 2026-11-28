@@ -1,11 +1,14 @@
+import {
+  classifyOfferFreshness,
+  type OfferFreshness,
+  type OfferFreshnessConfig,
+} from "@shopping-app/domain";
 import type { PriceRefreshCandidate } from "./types.js";
 
-export type OfferFreshness = "FRESH" | "STALE" | "VERY_STALE";
-
-export interface OfferFreshnessConfig {
-  staleAfterMs: number;
-  veryStaleAfterMs: number;
-}
+export type {
+  OfferFreshness,
+  OfferFreshnessConfig,
+} from "@shopping-app/domain";
 
 export interface PriceRefreshSelectionConfig extends OfferFreshnessConfig {
   recentUsageWindowMs: number;
@@ -27,11 +30,7 @@ export function getOfferFreshness(
   config: OfferFreshnessConfig,
 ): OfferFreshness {
   validateFreshnessConfig(config);
-  if (observedAt === undefined) return "VERY_STALE";
-  const ageMs = Math.max(0, now.getTime() - observedAt.getTime());
-  if (ageMs < config.staleAfterMs) return "FRESH";
-  if (ageMs < config.veryStaleAfterMs) return "STALE";
-  return "VERY_STALE";
+  return classifyOfferFreshness(observedAt, now, config);
 }
 
 export class PriceRefreshSelectionPolicy {

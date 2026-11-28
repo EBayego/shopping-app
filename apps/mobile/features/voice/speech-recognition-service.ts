@@ -25,6 +25,7 @@ export interface SpeechRecognitionOptions {
 export interface SpeechRecognitionResult {
   transcript: string;
   segments: readonly string[];
+  needsReview?: boolean;
 }
 
 export interface SpeechRecognitionService {

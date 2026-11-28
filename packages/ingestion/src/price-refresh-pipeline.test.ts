@@ -1,8 +1,9 @@
-import type {
-  Market,
-  ProductOffer,
-  ProviderHealth,
-  RetailerProduct,
+import {
+  DEFAULT_OFFER_FRESHNESS,
+  type Market,
+  type ProductOffer,
+  type ProviderHealth,
+  type RetailerProduct,
 } from "@shopping-app/domain";
 import {
   ProviderAccessBlockedError,
@@ -102,10 +103,7 @@ class FakeRefreshStore implements PriceRefreshStore {
     staleAfterMs: number;
     veryStaleAfterMs: number;
   }> {
-    return Promise.resolve({
-      staleAfterMs: 6 * 60 * 60 * 1_000,
-      veryStaleAfterMs: 24 * 60 * 60 * 1_000,
-    });
+    return Promise.resolve(DEFAULT_OFFER_FRESHNESS);
   }
   startSyncRun(_input: StartSyncRunInput): Promise<string> {
     void _input;
@@ -149,17 +147,63 @@ class FakeRefreshStore implements PriceRefreshStore {
 const staleCandidates: PriceRefreshCandidate[] = [
   {
     retailerProductExternalId: "good",
-    offerObservedAt: new Date(now.getTime() - 25 * 60 * 60 * 1_000),
+    offerObservedAt: new Date(
+      now.getTime() - DEFAULT_OFFER_FRESHNESS.staleAfterMs,
+    ),
     inActiveList: false,
   },
   {
     retailerProductExternalId: "bad",
-    offerObservedAt: new Date(now.getTime() - 25 * 60 * 60 * 1_000),
+    offerObservedAt: new Date(
+      now.getTime() - DEFAULT_OFFER_FRESHNESS.staleAfterMs,
+    ),
     inActiveList: false,
   },
 ];
 
 describe("PriceRefreshPipeline", () => {
+  it("refreshes only offers missing from recent coverage and honors targeted requests", async () => {
+    const coverageStart = new Date(now.getTime() - 60_000);
+    const provider = new FakeRefreshProvider();
+    const store = Object.assign(
+      new FakeRefreshStore([
+        {
+          retailerProductExternalId: "covered",
+          inActiveList: true,
+          offerObservedAt: coverageStart,
+        },
+        {
+          retailerProductExternalId: "aged",
+          inActiveList: true,
+          offerObservedAt: new Date(coverageStart.getTime() - 1),
+        },
+        { retailerProductExternalId: "missing", inActiveList: true },
+      ]),
+      {
+        findRecentObservationStart: vi.fn().mockResolvedValue(coverageStart),
+      },
+    );
+    const pipeline = new PriceRefreshPipeline(
+      new PriceRefreshIngestionStrategy(provider),
+      store,
+      { now: () => now },
+    );
+
+    await pipeline.refresh({
+      postalCode: "50009",
+      coverageSince: coverageStart,
+    });
+    expect(provider.calls).toEqual(["aged", "missing"]);
+
+    await pipeline.refresh({
+      postalCode: "50009",
+      productIds: ["covered"],
+      coverageSince: coverageStart,
+    });
+    expect(provider.calls).toEqual(["aged", "missing", "covered"]);
+    expect(store.findRecentObservationStart).toHaveBeenCalledOnce();
+  });
+
   it("uses catalog prices for a large selection and confirms missing products by detail", async () => {
     const sourceObservedAt = new Date(now.getTime() - 60_000);
     const provider = Object.assign(

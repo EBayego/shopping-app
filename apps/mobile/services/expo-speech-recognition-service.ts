@@ -1,4 +1,8 @@
 import { ExpoSpeechRecognitionModule } from "expo-speech-recognition";
+import {
+  createRecognitionRanker,
+  SHOPPING_SPEECH_CONTEXT,
+} from "@shopping-app/voice-parser";
 import { Linking, Platform } from "react-native";
 
 import {
@@ -9,38 +13,6 @@ import {
 } from "../features/voice/speech-recognition-service";
 
 type Subscription = { remove(): void };
-
-const SHOPPING_CONTEXT = [
-  "agua",
-  "tomate",
-  "tomate triturado",
-  "huevos",
-  "leche",
-  "gramos",
-  "kilos",
-  "litros",
-  "mililitros",
-  "unidades",
-  "botellas",
-  "latas",
-  "cajas",
-  "garrafas",
-  "paquetes",
-  "bandejas",
-  "docena",
-  "docenas",
-  "sin lactosa",
-  "semidesnatada",
-  "Coca-Cola",
-  "eh",
-  "ehm",
-  "mmm",
-] as const;
-
-interface RecognitionAlternative {
-  transcript: string;
-  confidence?: number;
-}
 
 export class ExpoSpeechRecognitionService implements SpeechRecognitionService {
   private cancelCurrent: (() => void) | null = null;
@@ -97,10 +69,19 @@ export class ExpoSpeechRecognitionService implements SpeechRecognitionService {
       let committedSegments: string[] = [];
       let interimTranscript = "";
       let stopRequested = false;
+      let committedNeedsReview = false;
+      let interimNeedsReview = false;
+      const rankRecognition = createRecognitionRanker();
 
       const result = (): SpeechRecognitionResult => {
         const segments = appendSegment(committedSegments, interimTranscript);
-        return { transcript: segments.join(" "), segments };
+        return {
+          transcript: segments.join(" "),
+          segments,
+          ...(committedNeedsReview || interimNeedsReview
+            ? { needsReview: true }
+            : {}),
+        };
       };
 
       const finish = (outcome: {
@@ -118,8 +99,13 @@ export class ExpoSpeechRecognitionService implements SpeechRecognitionService {
 
       subscriptions.push(
         ExpoSpeechRecognitionModule.addListener("result", (event) => {
-          const recognized = selectRecognitionTranscript(event.results);
+          const ranked = rankRecognition(event.results);
+          const recognized = ranked.transcript;
           if (event.isFinal) {
+            committedNeedsReview ||= recognized
+              ? ranked.needsReview
+              : interimNeedsReview;
+            interimNeedsReview = false;
             committedSegments = appendSegment(
               committedSegments,
               bestFinalTranscript(recognized, interimTranscript),
@@ -127,6 +113,7 @@ export class ExpoSpeechRecognitionService implements SpeechRecognitionService {
             interimTranscript = "";
           } else {
             interimTranscript = recognized;
+            interimNeedsReview = ranked.needsReview;
           }
         }),
         ExpoSpeechRecognitionModule.addListener("nomatch", () => undefined),
@@ -140,6 +127,8 @@ export class ExpoSpeechRecognitionService implements SpeechRecognitionService {
               interimTranscript,
             );
             interimTranscript = "";
+            committedNeedsReview ||= interimNeedsReview;
+            interimNeedsReview = false;
             startNativeRecognition(options.locale, finish);
             return;
           }
@@ -246,66 +235,13 @@ function startNativeRecognition(
       continuous: true,
       maxAlternatives: 3,
       addsPunctuation: true,
-      contextualStrings: [...SHOPPING_CONTEXT],
+      contextualStrings: [...SHOPPING_SPEECH_CONTEXT],
       recordingOptions: { persist: false },
       volumeChangeEventOptions: { enabled: true, intervalMillis: 100 },
     });
   } catch (error) {
     finish({ error: nativeError(error) });
   }
-}
-
-function selectRecognitionTranscript(
-  alternatives: readonly RecognitionAlternative[],
-): string {
-  let bestTranscript = "";
-  let bestScore = Number.NEGATIVE_INFINITY;
-  alternatives.forEach((alternative, index) => {
-    const transcript = normalizeWhitespace(alternative.transcript);
-    if (!transcript) return;
-    const confidence = Number.isFinite(alternative.confidence)
-      ? (alternative.confidence ?? 0)
-      : 0;
-    const score =
-      confidence * 2 + shoppingVocabularyScore(transcript) - index * 0.05;
-    if (score > bestScore) {
-      bestTranscript = transcript;
-      bestScore = score;
-    }
-  });
-  return bestTranscript;
-}
-
-function shoppingVocabularyScore(transcript: string): number {
-  const normalized = transcript
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLocaleLowerCase("es");
-  let score = 0;
-  for (const phrase of [
-    "tomate triturado",
-    "tomate triturada",
-    "docena de huevos",
-    "docenas de huevos",
-  ]) {
-    if (normalized.includes(phrase)) score += 4;
-  }
-  for (const phrase of [
-    "garrafa de agua",
-    "garrafas de agua",
-    "litro de leche",
-    "litros de leche",
-  ]) {
-    if (normalized.includes(phrase)) score += 1.5;
-  }
-  if (normalized.includes("toma triturado")) score -= 2;
-  if (
-    normalized.includes("zona de huevos") ||
-    normalized.includes("zonas de huevos")
-  ) {
-    score -= 2;
-  }
-  return score;
 }
 
 function normalizeVolume(value: number): number {
@@ -358,9 +294,7 @@ function bestFinalTranscript(finalText: string, interimText: string): string {
   const normalizedInterim = normalizeWhitespace(interimText);
   if (!normalizedFinal) return normalizedInterim;
   if (!normalizedInterim) return normalizedFinal;
-  if (startsWithWords(normalizedInterim, normalizedFinal)) {
-    return normalizedInterim;
-  }
+  // A nonempty final is authoritative, even when it retracts interim words.
   return normalizedFinal;
 }
 

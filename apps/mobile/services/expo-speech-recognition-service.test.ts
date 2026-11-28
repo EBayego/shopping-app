@@ -67,7 +67,7 @@ describe("ExpoSpeechRecognitionService", () => {
       expect.objectContaining({
         lang: "es-ES",
         addsPunctuation: true,
-        contextualStrings: [
+        contextualStrings: expect.arrayContaining([
           "agua",
           "tomate",
           "tomate triturado",
@@ -89,10 +89,9 @@ describe("ExpoSpeechRecognitionService", () => {
           "sin lactosa",
           "semidesnatada",
           "Coca-Cola",
-          "eh",
-          "ehm",
-          "mmm",
-        ],
+          "papas",
+          "aceite de oliva",
+        ]) as unknown,
         continuous: true,
         interimResults: true,
         maxAlternatives: 3,
@@ -149,6 +148,65 @@ describe("ExpoSpeechRecognitionService", () => {
     await expect(recognition).resolves.toEqual({
       transcript: "eeeh dos kilos de patatas",
       segments: ["eeeh dos kilos de patatas"],
+    });
+  });
+
+  it("uses a final hypothesis that retracts words from the interim", async () => {
+    const service = new ExpoSpeechRecognitionService();
+    const recognition = service.recognize({ locale: "es-ES" });
+    await flushPromises();
+    emit("result", {
+      isFinal: false,
+      results: [{ transcript: "dos litros de leche pan" }],
+    });
+    emit("result", {
+      isFinal: true,
+      results: [{ transcript: "dos litros de leche" }],
+    });
+    service.stop();
+    emit("end", undefined);
+    await expect(recognition).resolves.toEqual({
+      transcript: "dos litros de leche",
+      segments: ["dos litros de leche"],
+    });
+  });
+
+  it("propagates competing quantities for explicit user review", async () => {
+    const service = new ExpoSpeechRecognitionService();
+    const recognition = service.recognize({ locale: "es-ES" });
+    await flushPromises();
+    emit("result", {
+      isFinal: true,
+      results: [
+        { transcript: "dos litros de leche", confidence: 0.8 },
+        { transcript: "tres litros de leche", confidence: 0.79 },
+      ],
+    });
+    service.stop();
+    emit("end", undefined);
+    await expect(recognition).resolves.toMatchObject({
+      transcript: "dos litros de leche",
+      needsReview: true,
+    });
+  });
+
+  it("keeps interim uncertainty when the native final is empty", async () => {
+    const service = new ExpoSpeechRecognitionService();
+    const recognition = service.recognize({ locale: "es-ES" });
+    await flushPromises();
+    emit("result", {
+      isFinal: false,
+      results: [
+        { transcript: "dos litros de leche", confidence: 0.8 },
+        { transcript: "tres litros de leche", confidence: 0.79 },
+      ],
+    });
+    emit("result", { isFinal: true, results: [] });
+    service.stop();
+    emit("end", undefined);
+    await expect(recognition).resolves.toMatchObject({
+      transcript: "dos litros de leche",
+      needsReview: true,
     });
   });
 

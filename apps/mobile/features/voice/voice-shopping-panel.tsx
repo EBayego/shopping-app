@@ -67,6 +67,8 @@ export function VoiceShoppingPanel({
   const [waveform, setWaveform] = useState<readonly number[]>(EMPTY_WAVEFORM);
   const startedAt = useRef<number | null>(null);
   const activeRequest = useRef<AbortController | null>(null);
+  const recognizedSegments = useRef<readonly string[]>([]);
+  const recognitionNeedsReview = useRef(false);
 
   const handleVolumeChange = useCallback((level: number): void => {
     setWaveform((current) => [...current.slice(1), clamp(level, 0, 1)]);
@@ -112,6 +114,8 @@ export function VoiceShoppingPanel({
     setBlockedPermission(false);
     setTranscript("");
     setDrafts([]);
+    recognizedSegments.current = [];
+    recognitionNeedsReview.current = false;
     setDurationSeconds(0);
     setWaveform(EMPTY_WAVEFORM);
     startedAt.current = Date.now();
@@ -129,6 +133,10 @@ export function VoiceShoppingPanel({
         );
       }
       setTranscript(recognized.transcript);
+      recognizedSegments.current = recognized.segments.length
+        ? recognized.segments
+        : [recognized.transcript];
+      recognitionNeedsReview.current = Boolean(recognized.needsReview);
       if (aiEnabled) {
         await interpretTranscript(recognized.transcript, controller);
       } else {
@@ -137,7 +145,14 @@ export function VoiceShoppingPanel({
             ? recognized.segments
             : [recognized.transcript],
         );
-        setDrafts(parsed.map(toEditableDraft));
+        setDrafts(
+          parsed.map((draft, index) =>
+            toEditableDraft(
+              withRecognitionReview(draft, recognitionNeedsReview.current),
+              index,
+            ),
+          ),
+        );
         if (parsed.length === 0)
           setMessage("No hemos identificado productos. Prueba de nuevo.");
       }
@@ -218,8 +233,17 @@ export function VoiceShoppingPanel({
   };
 
   const useLocalInterpretation = (): void => {
-    const parsed = parseShoppingIntents(transcript);
-    setDrafts(parsed.map(toEditableDraft));
+    const parsed = recognizedSegments.current.length
+      ? parseShoppingIntentSegments(recognizedSegments.current)
+      : parseShoppingIntents(transcript);
+    setDrafts(
+      parsed.map((draft, index) =>
+        toEditableDraft(
+          withRecognitionReview(draft, recognitionNeedsReview.current),
+          index,
+        ),
+      ),
+    );
     setExtractionFailed(false);
     setMessage(
       "Se ha utilizado el parser local. Revisa los resultados antes de añadirlos.",
@@ -408,9 +432,11 @@ function VoiceDraftEditor({
         : "Interpretado con AI. Revisa los datos antes de añadir."
       : draft.source.confidence === "HIGH"
         ? "Resultado de alta confianza, preseleccionado."
-        : draft.source.confidence === "MEDIUM"
-          ? "Revisa y corrige los campos antes de seleccionarlo."
-          : "No estamos seguros. Corrige y confirma este producto claramente.";
+        : draft.source.reviewReason
+          ? `No estamos seguros. ${draft.source.reviewReason}`
+          : draft.source.confidence === "MEDIUM"
+            ? "Revisa y corrige los campos antes de seleccionarlo."
+            : "No estamos seguros. Corrige y confirma este producto claramente.";
   return (
     <View
       style={[styles.card, draft.source.confidence === "LOW" && styles.lowCard]}
@@ -449,9 +475,26 @@ function toEditableDraft(
     id: `${index}:${draft.rawText}`,
     source: draft,
     selected:
-      draft.source === "AI" ? !draft.needsReview : draft.confidence === "HIGH",
+      draft.source === "AI"
+        ? !draft.needsReview
+        : draft.confidence === "HIGH" && !draft.needsReview,
     ...draftToFieldValues(draft),
   };
+}
+
+function withRecognitionReview(
+  draft: ShoppingIntentDraft,
+  needsReview: boolean,
+): ShoppingIntentDraft {
+  return needsReview
+    ? {
+        ...draft,
+        confidence: "LOW",
+        needsReview: true,
+        reviewReason:
+          "El reconocedor propone alternativas diferentes; revisa lo que has dictado.",
+      }
+    : draft;
 }
 
 function fromEditableDraft(editable: EditableDraft): ShoppingIntentDraft {

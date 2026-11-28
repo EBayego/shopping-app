@@ -9,6 +9,32 @@ export interface ConfidenceEvidence {
   ambiguousFraction: boolean;
   knownBareProduct: boolean;
   unexpectedStructure: boolean;
+  uncertainAttributes: boolean;
+  corrected: boolean;
+}
+
+export function confidenceDetails(evidence: ConfidenceEvidence) {
+  const product: ShoppingIntentConfidence =
+    !evidence.hasProduct || !evidence.knownBareProduct ? "LOW" : "HIGH";
+  const quantity: ShoppingIntentConfidence =
+    evidence.incomplete ||
+    evidence.ambiguousFraction ||
+    evidence.unexpectedStructure
+      ? "LOW"
+      : evidence.hasExplicitMeasurement ||
+          evidence.hasPackaging ||
+          evidence.hasCount
+        ? "HIGH"
+        : "MEDIUM";
+  const attributes: ShoppingIntentConfidence = evidence.uncertainAttributes
+    ? "LOW"
+    : "HIGH";
+  const segmentation: ShoppingIntentConfidence = evidence.unexpectedStructure
+    ? "LOW"
+    : evidence.corrected
+      ? "MEDIUM"
+      : "HIGH";
+  return { product, quantity, attributes, segmentation };
 }
 
 export function classifyConfidence(
@@ -18,10 +44,13 @@ export function classifyConfidence(
     !evidence.hasProduct ||
     evidence.incomplete ||
     evidence.ambiguousFraction ||
-    evidence.unexpectedStructure
+    evidence.unexpectedStructure ||
+    !evidence.knownBareProduct ||
+    evidence.uncertainAttributes
   ) {
     return "LOW";
   }
+  if (evidence.corrected) return "MEDIUM";
   if (evidence.hasExplicitMeasurement || evidence.hasPackaging) return "HIGH";
   if (evidence.hasCount || evidence.knownBareProduct) return "MEDIUM";
   return "LOW";

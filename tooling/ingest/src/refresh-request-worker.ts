@@ -20,6 +20,7 @@ export interface RefreshRequest {
   request_type: "PRICE_REFRESH" | "CATALOG_SYNC";
   postal_code: string;
   product_ids: string[];
+  coverageSince?: Date;
 }
 
 interface RefreshRequestRow {
@@ -28,6 +29,9 @@ interface RefreshRequestRow {
   request_type: RefreshRequest["request_type"];
   postal_code: string;
   product_ids: string[];
+  requested_by: string;
+  requested_at: string;
+  metadata?: { coverageSince?: string };
   retailers?: { code?: unknown };
 }
 
@@ -121,13 +125,19 @@ export class PipelineRefreshExecutor implements RefreshExecutor {
     request: RefreshRequest,
     retailer: Retailer,
   ): Promise<void> {
+    const scope = {
+      postalCode: request.postal_code,
+      ...(request.coverageSince === undefined
+        ? {}
+        : { coverageSince: request.coverageSince }),
+    };
     if (request.request_type === "PRICE_REFRESH") {
       const result = await new PriceRefreshPipeline(
         createPriceRefreshStrategy(retailer),
         this.store,
         { logger: this.logger },
       ).refresh({
-        postalCode: request.postal_code,
+        ...scope,
         ...(request.product_ids.length === 0
           ? {}
           : { productIds: request.product_ids }),
@@ -145,7 +155,7 @@ export class PipelineRefreshExecutor implements RefreshExecutor {
       createCatalogStrategy(retailer),
       this.store,
       { logger: this.logger },
-    ).ingest({ postalCode: request.postal_code });
+    ).ingest(scope);
     if (result.status !== "succeeded") {
       throw new ObservedIngestionError(
         new Error(`CATALOG_SYNC completed with status ${result.status}`),
@@ -171,7 +181,7 @@ export class SupabaseRefreshQueue implements RefreshQueue {
 
   async claim(workerId: string): Promise<RefreshRequest | undefined> {
     const rows = await this.request<RefreshRequestRow[]>(
-      "/rest/v1/rpc/claim_refresh_request?select=id,retailer_id,request_type,postal_code,product_ids,retailers(code)",
+      "/rest/v1/rpc/claim_refresh_request?select=id,retailer_id,request_type,postal_code,product_ids,requested_by,requested_at,metadata,retailers(code)",
       {
         method: "POST",
         body: JSON.stringify({ claiming_worker_id: workerId }),
@@ -183,12 +193,20 @@ export class SupabaseRefreshQueue implements RefreshQueue {
     if (typeof code !== "string") {
       throw new TypeError("Claimed refresh request has no retailer code");
     }
+    const coverageSince =
+      row.requested_by === "scheduler"
+        ? new Date(row.metadata?.coverageSince ?? row.requested_at)
+        : undefined;
     return {
       id: row.id,
       retailer_code: code,
       request_type: row.request_type,
       postal_code: row.postal_code,
       product_ids: row.product_ids,
+      ...(coverageSince === undefined ||
+      !Number.isFinite(coverageSince.getTime())
+        ? {}
+        : { coverageSince }),
     };
   }
 

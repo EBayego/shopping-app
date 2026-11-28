@@ -8,6 +8,9 @@ const FILLER_WORDS = new Set([
   "pues",
   "tambien",
   "vale",
+  "hola",
+  "gracias",
+  "adios",
 ]);
 
 const FILLER_PHRASES: readonly (readonly string[])[] = [

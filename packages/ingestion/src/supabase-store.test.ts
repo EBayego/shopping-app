@@ -3,6 +3,37 @@ import { describe, expect, it, vi } from "vitest";
 import { SupabaseIngestionStore } from "./supabase-store.js";
 
 describe("SupabaseIngestionStore preflight observability", () => {
+  it("replaces the verified market for an existing retailer and postal code", async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(jsonResponse([{ id: "warehouse-2" }]))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    const store = new SupabaseIngestionStore({
+      url: "https://project.supabase.co",
+      secretKey: "sb_secret_test-key",
+      fetch,
+    });
+
+    await store.upsertMarket("retailer-1", {
+      retailer: "MERCADONA",
+      externalId: "warehouse:2",
+      postalCode: "50009",
+    });
+
+    expect(fetch.mock.calls[1]?.[0]).toBe(
+      "https://project.supabase.co/rest/v1/retailer_market_postal_codes?on_conflict=retailer_id%2Cpostal_code",
+    );
+    const body = fetch.mock.calls[1]?.[1]?.body;
+    if (typeof body !== "string") throw new TypeError("Expected a JSON body");
+    const mapping: unknown = JSON.parse(body);
+    expect(mapping).toMatchObject({
+      retailer_id: "retailer-1",
+      market_id: "warehouse-2",
+      postal_code: "50009",
+    });
+    expect(mapping).toHaveProperty("verified_at");
+  });
+
   it("paginates price refresh candidates beyond the Supabase row cap", async () => {
     const candidate = (index: number) => ({
       retailer_product_external_id: String(index).padStart(5, "0"),

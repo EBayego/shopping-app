@@ -39,6 +39,28 @@ const intent = (
 });
 
 describe("compareBaskets", () => {
+  it("respeta todos los atributos de voz aunque el catálogo los ordene de otra forma", () => {
+    const result = compareBaskets(
+      [intent("leche", { variant: "sin lactosa semidesnatada" })],
+      [freshOffer("leche", { productName: "Leche semidesnatada sin lactosa" })],
+      ["DIA"],
+    )[0];
+    expect(result?.matchedItems).toBe(1);
+  });
+
+  it.each([
+    "Leche semidesnatada con lactosa",
+    "Leche sin azúcar con lactosa semidesnatada",
+    "Leche sin lactosa entera",
+  ])("no asigna %s si falta un atributo solicitado", (productName) => {
+    expect(
+      compareBaskets(
+        [intent("leche", { variant: "sin lactosa semidesnatada" })],
+        [freshOffer("leche", { productName })],
+        ["DIA"],
+      )[0]?.matchedItems,
+    ).toBe(0);
+  });
   it("calcula una cesta con cobertura completa", () => {
     const result = compareBaskets(
       [intent("leche"), intent("pan")],
