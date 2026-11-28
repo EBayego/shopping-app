@@ -1,5 +1,6 @@
 import type { Retailer } from "@shopping-app/domain";
 import {
+  CatalogPriceRefreshIngestionStrategy,
   CatalogIngestionStrategy,
   PriceRefreshIngestionStrategy,
   SearchIngestionStrategy,
@@ -31,8 +32,9 @@ export function supportsIngestionCapability(
 
 const REGISTRY: Partial<Record<Retailer, ProviderRegistration>> = {
   DIA: {
-    capabilities: ["SEARCH", "PRICE_REFRESH"],
+    capabilities: ["SEARCH", "CATALOG", "PRICE_REFRESH"],
     createSearch: () => new SearchIngestionStrategy(new DiaProvider()),
+    createCatalog: () => new CatalogIngestionStrategy(new DiaProvider()),
     createPriceRefresh: () =>
       new PriceRefreshIngestionStrategy(new DiaProvider()),
   },
@@ -40,15 +42,18 @@ const REGISTRY: Partial<Record<Retailer, ProviderRegistration>> = {
     capabilities: ["CATALOG", "PRICE_REFRESH"],
     createCatalog: () => new CatalogIngestionStrategy(new MercadonaProvider()),
     createPriceRefresh: () =>
-      new PriceRefreshIngestionStrategy(new MercadonaProvider()),
+      new CatalogPriceRefreshIngestionStrategy(new MercadonaProvider()),
   },
   ALCAMPO: {
-    capabilities: ["PRICE_REFRESH"],
+    capabilities: ["CATALOG", "PRICE_REFRESH"],
+    createCatalog: () => new CatalogIngestionStrategy(new AlcampoProvider()),
     createPriceRefresh: () =>
       new PriceRefreshIngestionStrategy(new AlcampoProvider()),
   },
   EROSKI: {
-    capabilities: ["PRICE_REFRESH"],
+    capabilities: ["SEARCH", "CATALOG", "PRICE_REFRESH"],
+    createSearch: () => new SearchIngestionStrategy(new EroskiProvider()),
+    createCatalog: () => new CatalogIngestionStrategy(new EroskiProvider()),
     createPriceRefresh: () =>
       new PriceRefreshIngestionStrategy(new EroskiProvider()),
   },

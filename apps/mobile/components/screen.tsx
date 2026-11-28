@@ -8,22 +8,30 @@ import {
   type StyleProp,
   type ViewStyle,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView, type Edges } from "react-native-safe-area-context";
 
-import { colors, spacing } from "../lib/theme";
+import { useThemedStyles } from "../features/theme/theme-context";
+import { spacing, type ThemeColors } from "../lib/theme";
 
 interface ScreenProps extends PropsWithChildren {
   contentStyle?: StyleProp<ViewStyle>;
   scroll?: boolean;
+  safeAreaEdges?: Edges;
 }
 
-export function Screen({ children, contentStyle, scroll = true }: ScreenProps) {
+export function Screen({
+  children,
+  contentStyle,
+  scroll = true,
+  safeAreaEdges = ["bottom", "left", "right"],
+}: ScreenProps) {
+  const styles = useThemedStyles(createStyles);
   const content = (
     <View style={[styles.content, contentStyle]}>{children}</View>
   );
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={["bottom", "left", "right"]}>
+    <SafeAreaView style={styles.safeArea} edges={safeAreaEdges}>
       <KeyboardAvoidingView
         behavior={Platform.OS === "ios" ? "padding" : undefined}
         style={styles.flex}
@@ -43,9 +51,10 @@ export function Screen({ children, contentStyle, scroll = true }: ScreenProps) {
   );
 }
 
-const styles = StyleSheet.create({
-  safeArea: { flex: 1, backgroundColor: colors.background },
-  flex: { flex: 1 },
-  scrollContent: { flexGrow: 1 },
-  content: { flex: 1, padding: spacing.md, gap: spacing.md },
-});
+const createStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
+    safeArea: { flex: 1, backgroundColor: colors.background },
+    flex: { flex: 1 },
+    scrollContent: { flexGrow: 1 },
+    content: { flex: 1, padding: spacing.md, gap: spacing.md },
+  });

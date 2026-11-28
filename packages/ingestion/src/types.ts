@@ -36,6 +36,11 @@ export interface IngestionStore {
   resolveRetailer(retailer: Retailer): Promise<string>;
   upsertMarket(retailerId: string, market: Market): Promise<string>;
   startSyncRun(input: StartSyncRunInput): Promise<string>;
+  findRecentObservationStart?(
+    scope: IngestionScope,
+    since: Date,
+    includeScheduledPriceRefresh?: boolean,
+  ): Promise<Date | undefined>;
   upsertProducts(
     scope: IngestionScope,
     products: readonly RetailerProduct[],
@@ -107,6 +112,7 @@ export interface SearchIngestionRequest extends IngestionRequest {
 
 export interface CatalogIngestionRequest extends IngestionRequest {
   categoryIds?: readonly string[];
+  coverageSince?: Date;
 }
 
 export type IngestionStrategyKind =
@@ -123,9 +129,36 @@ export interface IngestionStrategy<TRequest extends IngestionRequest> {
     request: TRequest,
     market: Market,
     runner: ProviderOperationRunner,
-  ): Promise<RetailerObservationSet>;
+  ): Promise<IngestionCollectionResult>;
+  collectIncrementally?(
+    request: TRequest,
+    market: Market,
+    runner: ProviderOperationRunner,
+    consume: IngestionObservationConsumer,
+  ): Promise<IncrementalIngestionCollectionResult>;
   metadata(request: TRequest): Readonly<Record<string, unknown>>;
 }
+
+export interface IngestionCollectionFailure {
+  subject: string;
+  error: Readonly<Record<string, unknown>>;
+}
+
+export interface IngestionCollectionResult extends RetailerObservationSet {
+  status: "succeeded" | "partial";
+  attemptedOperations: number;
+  failures: readonly IngestionCollectionFailure[];
+}
+
+export interface IncrementalIngestionCollectionResult {
+  status: "succeeded" | "partial";
+  attemptedOperations: number;
+  failures: readonly IngestionCollectionFailure[];
+}
+
+export type IngestionObservationConsumer = (
+  observations: RetailerObservationSet,
+) => Promise<void>;
 
 export interface PreparedObservationSet {
   products: RetailerProduct[];
@@ -150,12 +183,17 @@ export interface PriceRefreshCandidateSource {
   listPriceRefreshCandidates(
     scope: IngestionScope,
   ): Promise<readonly PriceRefreshCandidate[]>;
+  deactivateProducts(
+    scope: IngestionScope,
+    externalIds: readonly string[],
+  ): Promise<void>;
 }
 
 export type PriceRefreshStore = IngestionStore & PriceRefreshCandidateSource;
 
 export interface PriceRefreshRequest extends IngestionRequest {
   productIds?: readonly string[];
+  coverageSince?: Date;
 }
 
 export interface PriceRefreshFailure {
@@ -166,6 +204,7 @@ export interface PriceRefreshFailure {
 export interface PriceRefreshResult extends IngestionResult {
   attempted: number;
   failures: readonly PriceRefreshFailure[];
+  retiredProductIds: readonly string[];
   status: "succeeded" | "partial" | "failed";
 }
 
@@ -175,5 +214,6 @@ export interface IngestionResult {
   productsSeen: number;
   offersSeen: number;
   dryRun: boolean;
+  status: "succeeded" | "partial" | "failed";
   syncRunId?: string;
 }

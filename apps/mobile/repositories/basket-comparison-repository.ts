@@ -9,8 +9,9 @@ import {
 } from "@shopping-app/domain";
 
 import { getSupabaseClient } from "../services/supabase";
+import { listSupermarketsForShoppingList } from "./supermarket-preferences-repository";
 
-interface ComparisonInputs {
+export interface ComparisonInputs {
   retailers: readonly string[];
   intents: readonly BasketIntent[];
   candidates: readonly BasketOfferCandidate[];
@@ -19,17 +20,32 @@ interface ComparisonInputs {
 export async function getBasketComparisons(
   shoppingListId: string,
 ): Promise<readonly BasketComparison[]> {
-  const { data, error } = await getSupabaseClient().rpc(
-    "get_basket_comparison_inputs",
-    { shopping_list_id: shoppingListId },
-  );
+  const [{ data, error }, supermarkets] = await Promise.all([
+    getSupabaseClient().rpc("get_basket_comparison_inputs", {
+      shopping_list_id: shoppingListId,
+    }),
+    listSupermarketsForShoppingList(shoppingListId),
+  ]);
   if (error) throw error;
   const inputs = decodeInputs(data);
-  const retailers = inputs.retailers.filter(isRetailer);
-  return compareBaskets(inputs.intents, inputs.candidates, retailers);
+  const enabledRetailers = new Set(
+    supermarkets
+      .filter((supermarket) => supermarket.enabled)
+      .map((supermarket) => supermarket.code),
+  );
+  const retailers = inputs.retailers
+    .filter(isRetailer)
+    .filter((retailer) => enabledRetailers.has(retailer));
+  return compareBaskets(
+    inputs.intents,
+    inputs.candidates.filter((candidate) =>
+      enabledRetailers.has(candidate.retailer),
+    ),
+    retailers,
+  );
 }
 
-function decodeInputs(value: Json): ComparisonInputs {
+export function decodeInputs(value: Json): ComparisonInputs {
   if (!isRecord(value)) throw invalidResponse();
   const retailers = value.retailers;
   const intents = value.intents;
@@ -56,8 +72,14 @@ function decodeIntent(value: Json): BasketIntent {
   return {
     id: value.id,
     name: value.name,
-    ...(isString(value.canonicalProductId)
-      ? { canonicalProductId: value.canonicalProductId }
+    ...(isString(value.normalizedName)
+      ? { normalizedName: value.normalizedName }
+      : {}),
+    ...(isString(value.conceptName) ? { conceptName: value.conceptName } : {}),
+    ...(isString(value.updatedAt) ? { updatedAt: value.updatedAt } : {}),
+    ...(isString(value.linkSource) ? { linkSource: value.linkSource } : {}),
+    ...(isString(value.productConceptId)
+      ? { productConceptId: value.productConceptId }
       : {}),
     ...optionalNumber(value, "requestedQuantity"),
     ...optionalUnit(value, "requestedUnit"),
@@ -65,6 +87,15 @@ function decodeIntent(value: Json): BasketIntent {
     ...optionalNumber(value, "packageSize"),
     ...optionalUnit(value, "packageUnit"),
     ...optionalNumber(value, "totalAmount"),
+    ...(isString(value.brandPreference)
+      ? { brandPreference: value.brandPreference }
+      : {}),
+    ...(isString(value.variant) ? { variant: value.variant } : {}),
+    ...optionalNumber(value, "defaultAmount"),
+    ...optionalUnit(value, "defaultUnit"),
+    ...(isSelectionPolicy(value.selectionPolicy)
+      ? { selectionPolicy: value.selectionPolicy }
+      : {}),
   };
 }
 
@@ -76,8 +107,9 @@ function decodeCandidate(value: Json): BasketOfferCandidate {
     !isRetailer(value.retailer) ||
     !isString(value.productId) ||
     !isString(value.productName) ||
-    !isMatchConfidence(value.matchConfidence) ||
-    typeof value.matchAccepted !== "boolean" ||
+    !isClassificationConfidence(value.classificationConfidence) ||
+    typeof value.classificationAccepted !== "boolean" ||
+    typeof value.standard !== "boolean" ||
     typeof value.variableWeight !== "boolean" ||
     !isNumber(value.normalPrice) ||
     typeof value.requiresMembership !== "boolean" ||
@@ -91,8 +123,16 @@ function decodeCandidate(value: Json): BasketOfferCandidate {
     retailer: value.retailer,
     productId: value.productId,
     productName: value.productName,
-    matchConfidence: value.matchConfidence,
-    matchAccepted: value.matchAccepted,
+    ...(isString(value.offerId) ? { offerId: value.offerId } : {}),
+    ...(isString(value.marketId) ? { marketId: value.marketId } : {}),
+    ...(isString(value.observedAt) ? { observedAt: value.observedAt } : {}),
+    ...(typeof value.locationApproximate === "boolean"
+      ? { locationApproximate: value.locationApproximate }
+      : {}),
+    ...(isString(value.brand) ? { brand: value.brand } : {}),
+    classificationConfidence: value.classificationConfidence,
+    classificationAccepted: value.classificationAccepted,
+    standard: value.standard,
     variableWeight: value.variableWeight,
     normalPrice: value.normalPrice,
     requiresMembership: value.requiresMembership,
@@ -107,6 +147,9 @@ function decodeCandidate(value: Json): BasketOfferCandidate {
     ...optionalUnit(value, "referenceUnit"),
     ...(isString(value.promotionText)
       ? { promotionText: value.promotionText }
+      : {}),
+    ...(isString(value.promotionType)
+      ? { promotionType: value.promotionType }
       : {}),
   };
 }
@@ -149,10 +192,16 @@ function isProductUnit(value: Json | undefined): value is ProductUnit {
   );
 }
 
-function isMatchConfidence(
+function isClassificationConfidence(
   value: Json | undefined,
 ): value is "HIGH" | "MEDIUM" | "LOW" {
   return value === "HIGH" || value === "MEDIUM" || value === "LOW";
+}
+
+function isSelectionPolicy(
+  value: Json | undefined,
+): value is "CHEAPEST_COVERING" | "CLOSEST_AMOUNT" {
+  return value === "CHEAPEST_COVERING" || value === "CLOSEST_AMOUNT";
 }
 
 function isFreshness(

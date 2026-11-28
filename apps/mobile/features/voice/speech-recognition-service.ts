@@ -19,11 +19,20 @@ export class SpeechRecognitionError extends Error {
 
 export interface SpeechRecognitionOptions {
   locale: string;
-  timeoutMs: number;
+  onVolumeChange?: (level: number) => void;
+}
+
+export interface SpeechRecognitionResult {
+  transcript: string;
+  segments: readonly string[];
+  needsReview?: boolean;
 }
 
 export interface SpeechRecognitionService {
-  recognize(options: SpeechRecognitionOptions): Promise<string>;
+  recognize(
+    options: SpeechRecognitionOptions,
+  ): Promise<SpeechRecognitionResult>;
+  stop(): void;
   cancel(): void;
   openSettings(): Promise<void>;
 }

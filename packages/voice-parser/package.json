@@ -5,6 +5,9 @@
   "type": "module",
   "exports": "./src/index.ts",
   "scripts": {
+    "evaluate": "tsx scripts/evaluate-local-parser.mjs",
+    "vocabulary:generate": "node scripts/generate-vocabulary.mjs",
+    "vocabulary:check": "node scripts/generate-vocabulary.mjs --check",
     "test": "vitest run src",
     "typecheck": "tsc --project tsconfig.json --noEmit"
   }

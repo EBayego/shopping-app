@@ -1,4 +1,9 @@
-import type { GroupDetail, ShoppingIntent } from "../features/groups/types";
+import type { Json } from "@shopping-app/database";
+import type {
+  EditShoppingIntentInput,
+  GroupDetail,
+  ShoppingIntent,
+} from "../features/groups/types";
 
 export type PendingOperationStatus = "pending" | "conflict";
 
@@ -10,6 +15,14 @@ type OperationBase = {
 
 export type ShoppingOperation =
   | (OperationBase & {
+      kind: "link_product";
+      intentId: string;
+      expectedInput: Json;
+      productId: string | null;
+      marketId: string | null;
+      snapshot: Json | null;
+    })
+  | (OperationBase & {
       kind: "add_intent";
       shoppingListId: string;
       localIntent: ShoppingIntent;
@@ -17,8 +30,7 @@ export type ShoppingOperation =
   | (OperationBase & {
       kind: "edit_intent";
       intentId: string;
-      rawText: string;
-      normalizedName: string;
+      input: EditShoppingIntentInput;
     })
   | (OperationBase & {
       kind: "set_checked";
@@ -31,6 +43,7 @@ export type ShoppingOperation =
       direction: "increment" | "decrement";
     })
   | (OperationBase & { kind: "delete_intent"; intentId: string })
+  | (OperationBase & { kind: "delete_list"; shoppingListId: string })
   | (OperationBase & {
       kind: "update_postal_code";
       shoppingListId: string;

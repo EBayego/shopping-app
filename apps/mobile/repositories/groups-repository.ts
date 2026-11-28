@@ -1,7 +1,10 @@
 import { getSupabaseClient } from "../services/supabase";
+import { normalizeInviteCode } from "../features/groups/invites";
+import type { ShoppingPackageType } from "@shopping-app/voice-parser";
 import type {
   CreateGroupInput,
   CreateGroupResult,
+  EditShoppingIntentInput,
   GroupDetail,
   GroupSummary,
   JoinGroupResult,
@@ -101,7 +104,7 @@ export async function joinGroup(inviteCode: string): Promise<JoinGroupResult> {
   const knownGroupIds = new Set(groupsBefore.data.map((group) => group.id));
 
   const { data, error } = await supabase.rpc("join_group_by_invite", {
-    invite_code: inviteCode.trim(),
+    invite_code: normalizeInviteCode(inviteCode),
   });
   if (error) throw error;
   return {
@@ -116,7 +119,7 @@ export async function generateGroupInvite(groupId: string): Promise<string> {
     {
       target_group_id: groupId,
       expires_in: "7 days",
-      allowed_uses: 1,
+      allowed_uses: 100,
     },
   );
   if (error) throw error;
@@ -128,12 +131,13 @@ export async function addShoppingIntent(
   input: {
     rawText: string;
     normalizedName: string;
-    canonicalProductId?: string | null;
+    productConceptId?: string | null;
     requestedQuantity?: number;
     requestedUnit?: string;
     packageCount?: number;
     packageSize?: number;
     packageUnit?: string;
+    packageType?: ShoppingPackageType;
     totalAmount?: number;
     brandPreference?: string;
     variant?: string;
@@ -147,9 +151,9 @@ export async function addShoppingIntent(
       shopping_list_id: shoppingListId,
       raw_text: input.rawText,
       normalized_name: input.normalizedName,
-      ...(input.canonicalProductId == null
+      ...(input.productConceptId == null
         ? {}
-        : { canonical_product_id: input.canonicalProductId }),
+        : { product_concept_id: input.productConceptId }),
       ...(input.requestedQuantity === undefined
         ? {}
         : { requested_quantity: input.requestedQuantity }),
@@ -165,6 +169,9 @@ export async function addShoppingIntent(
       ...(input.packageUnit === undefined
         ? {}
         : { package_unit: input.packageUnit }),
+      ...(input.packageType === undefined
+        ? {}
+        : { package_type: input.packageType }),
       ...(input.totalAmount === undefined
         ? {}
         : { total_amount: input.totalAmount }),
@@ -183,13 +190,6 @@ type IntentOperation =
       action: "add";
       operationId: string;
       shoppingListId: string;
-      rawText: string;
-      normalizedName: string;
-    }
-  | {
-      action: "edit";
-      operationId: string;
-      intentId: string;
       rawText: string;
       normalizedName: string;
     }
@@ -216,7 +216,7 @@ async function applyIntentOperation(
       ...(operation.action === "add"
         ? { shopping_list_id: operation.shoppingListId }
         : { intent_id: operation.intentId }),
-      ...(operation.action === "add" || operation.action === "edit"
+      ...(operation.action === "add"
         ? {
             raw_text: operation.rawText,
             normalized_name: operation.normalizedName,
@@ -246,16 +246,41 @@ export async function setShoppingIntentChecked(
 
 export async function editShoppingIntent(
   intentId: string,
-  input: { rawText: string; normalizedName: string },
+  input: EditShoppingIntentInput,
   operationId: string,
 ): Promise<ShoppingIntent> {
-  return applyIntentOperation({
-    action: "edit",
-    operationId,
-    intentId,
-    rawText: input.rawText,
-    normalizedName: input.normalizedName,
-  });
+  const { data, error } = await getSupabaseClient().rpc(
+    "edit_shopping_product_operation",
+    {
+      operation_id: operationId,
+      intent_id: intentId,
+      raw_text: input.rawText,
+      normalized_name: input.normalizedName,
+      requested_quantity: input.requestedQuantity,
+      ...(input.requestedUnit === null
+        ? {}
+        : { requested_unit: input.requestedUnit }),
+      ...(input.packageCount === null
+        ? {}
+        : { package_count: input.packageCount }),
+      ...(input.packageSize === null
+        ? {}
+        : { package_size: input.packageSize }),
+      ...(input.packageUnit === null
+        ? {}
+        : { package_unit: input.packageUnit }),
+      ...(input.packageType == null ? {} : { package_type: input.packageType }),
+      ...(input.totalAmount === null
+        ? {}
+        : { total_amount: input.totalAmount }),
+      ...(input.brandPreference === null
+        ? {}
+        : { brand_preference: input.brandPreference }),
+      ...(input.variant === null ? {} : { variant: input.variant }),
+    },
+  );
+  if (error) throw error;
+  return data as unknown as ShoppingIntent;
 }
 
 export async function changeShoppingIntentQuantity(
@@ -290,15 +315,32 @@ export async function updateShoppingListPostalCode(
 }
 
 export const shoppingSyncBackend: ShoppingSyncBackend = {
-  apply(operation: ShoppingOperation) {
+  async apply(operation: ShoppingOperation) {
     switch (operation.kind) {
+      case "link_product":
+        return getSupabaseClient()
+          .rpc("link_shopping_product_operation", {
+            operation_id: operation.operationId,
+            intent_id: operation.intentId,
+            expected_input: operation.expectedInput,
+            ...(operation.productId === null
+              ? {}
+              : { product_id: operation.productId }),
+            ...(operation.marketId === null
+              ? {}
+              : { market_id: operation.marketId }),
+          })
+          .then(({ data, error }) => {
+            if (error) throw error;
+            return data as unknown as ShoppingIntent;
+          });
       case "add_intent":
         return addShoppingIntent(
           operation.shoppingListId,
           {
             rawText: operation.localIntent.raw_text,
             normalizedName: operation.localIntent.normalized_name,
-            canonicalProductId: operation.localIntent.canonical_product_id,
+            productConceptId: operation.localIntent.product_concept_id,
             ...(operation.localIntent.requested_quantity === null
               ? {}
               : {
@@ -316,6 +358,9 @@ export const shoppingSyncBackend: ShoppingSyncBackend = {
             ...(operation.localIntent.package_unit === null
               ? {}
               : { packageUnit: operation.localIntent.package_unit }),
+            ...(operation.localIntent.package_type == null
+              ? {}
+              : { packageType: operation.localIntent.package_type }),
             ...(operation.localIntent.total_amount === null
               ? {}
               : { totalAmount: operation.localIntent.total_amount }),
@@ -333,10 +378,7 @@ export const shoppingSyncBackend: ShoppingSyncBackend = {
       case "edit_intent":
         return editShoppingIntent(
           operation.intentId,
-          {
-            rawText: operation.rawText,
-            normalizedName: operation.normalizedName,
-          },
+          operation.input,
           operation.operationId,
         );
       case "set_checked":
@@ -353,6 +395,15 @@ export const shoppingSyncBackend: ShoppingSyncBackend = {
         );
       case "delete_intent":
         return deleteShoppingIntent(operation.intentId, operation.operationId);
+      case "delete_list": {
+        const { error } = await getSupabaseClient()
+          .from("shopping_lists")
+          .delete()
+          .eq("group_id", operation.groupId)
+          .eq("id", operation.shoppingListId);
+        if (error) throw error;
+        return undefined;
+      }
       case "update_postal_code":
         return updateShoppingListPostalCode(
           operation.shoppingListId,

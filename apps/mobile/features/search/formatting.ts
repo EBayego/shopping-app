@@ -1,8 +1,12 @@
-import type { OfferFreshness, ProductSearchResult } from "./types";
+import type {
+  OfferFreshness,
+  ProductSearchResult,
+  ProductSearchRetailerProduct,
+} from "./types";
 
 export function resultName(result: ProductSearchResult): string {
   return (
-    result.canonicalProduct?.name ??
+    result.concept?.name ??
     result.retailerProducts[0]?.name ??
     "Producto"
   );
@@ -10,15 +14,23 @@ export function resultName(result: ProductSearchResult): string {
 
 export function resultBrand(result: ProductSearchResult): string | null {
   return (
-    result.canonicalProduct?.brand ??
     result.retailerProducts.find((product) => product.brand)?.brand ??
     null
   );
 }
 
 export function resultFormat(result: ProductSearchResult): string | null {
-  const source =
-    result.canonicalProduct ?? result.retailerProducts[0] ?? undefined;
+  return formatProductPackage(result.retailerProducts[0]);
+}
+
+export function formatProductPackage(
+  source:
+    | Pick<
+        ProductSearchRetailerProduct,
+        "packageSize" | "packageUnit" | "packageCount"
+      >
+    | undefined,
+): string | null {
   if (!source?.packageSize || !source.packageUnit) return null;
   const amount = formatNumber(source.packageSize);
   const unit = formatUnit(source.packageUnit);
@@ -57,8 +69,8 @@ export function formatObservedAge(
 }
 
 export function freshnessLabel(freshness: OfferFreshness): string | null {
-  if (freshness === "STALE") return "Dato algo antiguo";
-  if (freshness === "VERY_STALE") return "Dato antiguo";
+  if (freshness === "STALE") return "Precio desactualizado";
+  if (freshness === "VERY_STALE") return "Precio muy antiguo";
   return null;
 }
 

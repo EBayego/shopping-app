@@ -13,17 +13,20 @@ import {
   listOfflineGroups,
 } from "../../offline/offline-shopping-repository";
 import { useOfflineSync } from "../../offline/offline-sync-provider";
-import type { AddShoppingIntentInput } from "./types";
-
-export const groupKeys = {
-  all: ["groups"] as const,
-  detail: (groupId: string) => ["groups", groupId] as const,
-};
+import { groupKeys } from "./query-keys";
+import type { AddShoppingIntentInput, EditShoppingIntentInput } from "./types";
+import type { ShoppingOperation } from "../../offline/types";
+import {
+  automaticallyLinkProducts,
+  undoAutomaticProductLinks,
+} from "../../repositories/product-link-repository";
 
 export function useGroupsQuery() {
   const session = useSession();
+  const profileId =
+    session.status === "ready" ? session.session.user.id : "signed-out";
   return useQuery({
-    queryKey: groupKeys.all,
+    queryKey: groupKeys.list(profileId),
     queryFn: listOfflineGroups,
     enabled: session.status === "ready",
   });
@@ -31,9 +34,11 @@ export function useGroupsQuery() {
 
 export function useGroupDetailQuery(groupId: string) {
   const session = useSession();
+  const profileId =
+    session.status === "ready" ? session.session.user.id : "signed-out";
   return useQuery({
-    queryKey: groupKeys.detail(groupId),
-    queryFn: () => getOfflineGroupDetail(groupId),
+    queryKey: groupKeys.detail(profileId, groupId),
+    queryFn: ({ signal }) => getOfflineGroupDetail(groupId, signal),
     enabled: session.status === "ready" && groupId.length > 0,
   });
 }
@@ -43,7 +48,7 @@ export function useCreateGroupMutation() {
   return useMutation({
     mutationFn: createGroup,
     onSuccess: async () =>
-      queryClient.invalidateQueries({ queryKey: groupKeys.all }),
+      queryClient.invalidateQueries({ queryKey: groupKeys.root }),
   });
 }
 
@@ -52,7 +57,7 @@ export function useJoinGroupMutation() {
   return useMutation({
     mutationFn: joinGroup,
     onSuccess: async () =>
-      queryClient.invalidateQueries({ queryKey: groupKeys.all }),
+      queryClient.invalidateQueries({ queryKey: groupKeys.root }),
   });
 }
 
@@ -68,20 +73,20 @@ export function useAddIntentMutation(groupId: string) {
       shoppingListId,
       rawText,
       normalizedName,
-      canonicalProductId,
+      productConceptId,
       operationId,
       ...structured
     }: {
       shoppingListId: string;
       operationId: string;
-      canonicalProductId?: string | null;
+      productConceptId?: string | null;
     } & AddShoppingIntentInput) => {
       const localIntent = createLocalIntent({
         operationId,
         shoppingListId,
         rawText,
         normalizedName,
-        ...(canonicalProductId === undefined ? {} : { canonicalProductId }),
+        ...(productConceptId === undefined ? {} : { productConceptId }),
         ...structured,
       });
       return enqueueShoppingOperation({
@@ -124,14 +129,78 @@ export function useToggleIntentMutation(groupId: string) {
   });
 }
 
+export function useLinkProductMutation(groupId: string) {
+  const queryClient = useQueryClient();
+  const sync = useOfflineSync();
+  return useMutation({
+    mutationFn: (
+      input: Omit<
+        Extract<ShoppingOperation, { kind: "link_product" }>,
+        "kind" | "groupId" | "createdAt"
+      >,
+    ) =>
+      enqueueShoppingOperation({
+        ...input,
+        kind: "link_product",
+        groupId,
+        createdAt: new Date().toISOString(),
+      }),
+    onSuccess: (detail) =>
+      completeLocalMutation(queryClient, groupId, detail, sync),
+  });
+}
+
+export function useAutomaticProductLinksMutation(groupId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      shoppingListId,
+      operationId,
+    }: {
+      shoppingListId: string;
+      operationId: string;
+    }) => automaticallyLinkProducts(shoppingListId, operationId),
+    onSettled: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: groupKeys.detailScope(groupId),
+        }),
+        queryClient.invalidateQueries({ queryKey: ["basket-comparison"] }),
+        queryClient.invalidateQueries({ queryKey: ["product-search"] }),
+      ]);
+    },
+  });
+}
+
+export function useUndoProductLinksMutation(groupId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      batchId,
+      operationId,
+    }: {
+      batchId: string;
+      operationId: string;
+    }) => undoAutomaticProductLinks(batchId, operationId),
+    onSettled: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: groupKeys.detailScope(groupId),
+        }),
+        queryClient.invalidateQueries({ queryKey: ["basket-comparison"] }),
+        queryClient.invalidateQueries({ queryKey: ["product-search"] }),
+      ]);
+    },
+  });
+}
+
 export function useEditIntentMutation(groupId: string) {
   const queryClient = useQueryClient();
   const sync = useOfflineSync();
   return useMutation({
     mutationFn: (variables: {
       intentId: string;
-      rawText: string;
-      normalizedName: string;
+      input: EditShoppingIntentInput;
       operationId: string;
     }) =>
       enqueueShoppingOperation({
@@ -207,13 +276,39 @@ export function useUpdatePostalCodeMutation(groupId: string) {
   });
 }
 
+export function useDeleteListMutation(groupId: string) {
+  const queryClient = useQueryClient();
+  const sync = useOfflineSync();
+  return useMutation({
+    networkMode: "always",
+    mutationFn: (variables: { shoppingListId: string; operationId: string }) =>
+      enqueueShoppingOperation({
+        kind: "delete_list",
+        groupId,
+        ...variables,
+        createdAt: new Date().toISOString(),
+      }),
+    onSuccess: async (detail) => {
+      await queryClient.cancelQueries({
+        queryKey: groupKeys.detailScope(groupId),
+      });
+      completeLocalMutation(queryClient, groupId, detail, sync);
+    },
+  });
+}
+
 function completeLocalMutation(
   queryClient: ReturnType<typeof useQueryClient>,
   groupId: string,
   detail: Awaited<ReturnType<typeof enqueueShoppingOperation>>,
   sync: { refreshStatus: () => Promise<void>; syncNow: () => void },
 ): void {
-  queryClient.setQueryData(groupKeys.detail(groupId), detail);
+  queryClient.setQueriesData(
+    { queryKey: groupKeys.detailScope(groupId), type: "active" },
+    detail,
+  );
   void sync.refreshStatus();
+  void queryClient.invalidateQueries({ queryKey: ["basket-comparison"] });
+  void queryClient.invalidateQueries({ queryKey: ["product-search"] });
   sync.syncNow();
 }

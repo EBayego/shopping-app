@@ -3,6 +3,7 @@ import type {
   GroupSummary,
   ShoppingIntent,
 } from "../features/groups/types";
+import type { ShoppingPackageType } from "@shopping-app/voice-parser";
 import {
   getGroupDetail,
   listGroups,
@@ -20,11 +21,13 @@ export const shoppingSyncEngine = new ShoppingSyncEngine(
 
 export async function getOfflineGroupDetail(
   groupId: string,
+  signal?: AbortSignal,
 ): Promise<GroupDetail> {
   await sqliteShoppingStore.initialize();
   if (isNetworkOnline()) {
     try {
       const remote = await getGroupDetail(groupId);
+      if (signal?.aborted) return remote;
       await sqliteShoppingStore.replaceWithServerSnapshot(remote);
       return (await sqliteShoppingStore.getGroupDetail(groupId)) ?? remote;
     } catch (error) {
@@ -66,12 +69,13 @@ export function createLocalIntent(input: {
   shoppingListId: string;
   rawText: string;
   normalizedName: string;
-  canonicalProductId?: string | null;
+  productConceptId?: string | null;
   requestedQuantity?: number;
   requestedUnit?: string;
   packageCount?: number;
   packageSize?: number;
   packageUnit?: string;
+  packageType?: ShoppingPackageType;
   totalAmount?: number;
   brandPreference?: string;
   variant?: string;
@@ -87,10 +91,15 @@ export function createLocalIntent(input: {
     package_count: input.packageCount ?? null,
     package_size: input.packageSize ?? null,
     package_unit: input.packageUnit ?? null,
+    package_type: input.packageType ?? null,
     total_amount: input.totalAmount ?? null,
     brand_preference: input.brandPreference ?? null,
     variant: input.variant ?? null,
-    canonical_product_id: input.canonicalProductId ?? null,
+    product_concept_id: input.productConceptId ?? null,
+    linked_offer_id: null,
+    product_link: null,
+    concept_resolution_method: null,
+    concept_resolution_score: null,
     checked: false,
     created_by: null,
     created_at: now,

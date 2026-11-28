@@ -78,18 +78,21 @@ Hay ejemplos sin secretos en `.env.example`, `.env.development.example`,
 `.env.staging.example` y `.env.production.example`. Cada entorno necesita su
 propio Supabase y sus propias credenciales:
 
-| Variable                           | Dónde            | Sensibilidad              |
-| ---------------------------------- | ---------------- | ------------------------- |
-| `APP_ENV`                          | build Expo       | pública                   |
-| `EXPO_PUBLIC_APP_SCHEME`           | bundle móvil     | pública                   |
-| `EXPO_PUBLIC_SUPABASE_URL`         | bundle móvil     | pública                   |
-| `EXPO_PUBLIC_SUPABASE_ANON_KEY`    | bundle móvil     | pública, limitada por RLS |
-| `SUPABASE_URL`                     | ingest/admin     | servidor                  |
-| `SUPABASE_SECRET_KEY`              | ingest/scheduler | secreta                   |
-| `SUPABASE_SERVICE_ROLE_KEY`        | admin            | secreta                   |
-| `ADMIN_USERNAME`, `ADMIN_PASSWORD` | admin            | secretas                  |
-| `REFRESH_WORKER_ID`                | workers          | no secreta                |
-| `RUN_LIVE_PROVIDER_TESTS`          | tests manuales   | no secreta                |
+| Variable                           | Dónde              | Sensibilidad              |
+| ---------------------------------- | ------------------ | ------------------------- |
+| `APP_ENV`                          | build Expo         | pública                   |
+| `EXPO_PUBLIC_APP_SCHEME`           | bundle móvil       | pública                   |
+| `EXPO_PUBLIC_SUPABASE_URL`         | bundle móvil       | pública                   |
+| `EXPO_PUBLIC_SUPABASE_ANON_KEY`    | bundle móvil       | pública, limitada por RLS |
+| `SUPABASE_URL`                     | ingest/admin       | servidor                  |
+| `SUPABASE_SECRET_KEY`              | ingest/scheduler   | secreta                   |
+| `SUPABASE_SERVICE_ROLE_KEY`        | admin              | secreta                   |
+| `ADMIN_USERNAME`, `ADMIN_PASSWORD` | admin              | secretas                  |
+| `REFRESH_WORKER_ID`                | workers            | no secreta                |
+| `RUN_LIVE_PROVIDER_TESTS`          | tests manuales     | no secreta                |
+| `OPENAI_API_KEY`                   | Supabase Functions | secreta                   |
+| `OPENAI_EXTRACTION_MODEL`          | Supabase Functions | no secreta                |
+| `OPENAI_EXTRACTION_REASONING`      | Supabase Functions | no secreta                |
 
 Nunca pongas secret/service-role bajo `EXPO_PUBLIC_*`. Los valores de staging y
 production deben vivir en el gestor de secretos del host, GitHub Environments y
@@ -130,24 +133,45 @@ pnpm exec supabase login
 pnpm exec supabase link --project-ref YOUR_PROJECT_REF
 pnpm exec supabase db push --dry-run
 pnpm exec supabase db push
+pnpm exec supabase secrets set --env-file supabase/.env.local
+pnpm exec supabase functions deploy extract-shopping-intents
 ```
 
 Ejecuta primero contra staging, valida el checklist y repite el link/push con el
 project ref de production. Haz backup y revisa el plan SQL antes de production.
-Las credenciales backend se configuran en el runtime del admin/worker; no son
-Supabase Edge secrets porque estos procesos son Node externos.
+Las credenciales del admin/worker se configuran en sus runtimes Node. La
+`OPENAI_API_KEY` debe configurarse como secreto de Supabase y nunca como
+`EXPO_PUBLIC_*`. Crea un proyecto de OpenAI con facturación y acceso a los
+modelos elegidos; la suscripción de ChatGPT no configura esta API.
+Guarda en el archivo ignorado `supabase/.env.local` únicamente:
+
+```dotenv
+OPENAI_API_KEY=YOUR_SERVER_ONLY_KEY
+OPENAI_EXTRACTION_MODEL=gpt-6-luna
+OPENAI_EXTRACTION_REASONING=none
+```
+
+No añadas claves `SUPABASE_*` al archivo que se envía a `secrets set`: el
+runtime proporciona URL y service-role. Puedes cambiar la extracción a
+`gpt-5.6-luna` y el razonamiento a `low`, y comparar con el corpus opt-in.
+OpenAI solo interpreta texto; no se usa ninguna API de transcripción de audio.
+Para probar la función localmente, ejecuta en otro terminal:
+
+```powershell
+pnpm exec supabase functions serve extract-shopping-intents --env-file supabase/.env.local
+```
 
 ## Providers e ingestión
 
 Estado funcional de beta:
 
-| Provider  | Estado              | Capacidades confirmadas                                         |
-| --------- | ------------------- | --------------------------------------------------------------- |
-| DIA       | ACTIVE              | búsqueda y refresh por mercado                                  |
-| Mercadona | ACTIVE              | catálogo por categorías y refresh; sin búsqueda live confirmada |
-| Alcampo   | DEGRADED            | refresh dirigido de producto; sesión/WAF limita cobertura       |
-| Eroski    | DEGRADED            | refresh dirigido desde detalle SSR; sin discovery completo      |
-| DISABLED  | ninguno por defecto | se puede pausar desde admin                                     |
+| Provider  | Estado              | Capacidades confirmadas                                             |
+| --------- | ------------------- | ------------------------------------------------------------------- |
+| DIA       | ACTIVE              | búsqueda, catálogo paginado y refresh por mercado                   |
+| Mercadona | ACTIVE              | catálogo por categorías y refresh; sin búsqueda live confirmada     |
+| Alcampo   | DEGRADED            | catálogo y refresh; WAF intermitente limita barridos completos      |
+| Eroski    | DEGRADED            | catálogo, búsqueda y refresh con tienda pública; precio orientativo |
+| DISABLED  | ninguno por defecto | se puede pausar desde admin                                         |
 
 La app nunca consulta al retailer: busca en PostgreSQL. Ejemplos de ingesta:
 
@@ -161,22 +185,108 @@ pnpm ingest:scheduler
 Usa `--dry-run` para inspección cuando la estrategia lo admita. La ingesta de
 catálogo Mercadona se crea desde la planificación del scheduler, no desde un
 flag de búsqueda manual. El scheduler de
-`.github/workflows/ingestion-scheduler.yml` ejecuta cada 30 minutos y requiere
-los secrets `SUPABASE_URL` y `SUPABASE_SECRET_KEY`. Evita runs concurrentes por
-scope, usa leases/`SKIP LOCKED`, reintentos y conserva auditoría. Operación y
+`.github/workflows/ingestion-scheduler.yml` ejecuta cada 30 minutos un único job
+contra el proyecto Supabase remoto configurado en los Repository Secrets
+`SUPABASE_URL` y `SUPABASE_SECRET_KEY`. Evita runs concurrentes por scope, usa
+leases/`SKIP LOCKED`, reintentos y conserva auditoría. Bootstrap, operación y
 pausas: `docs/ingestion-scheduler.md`.
 
 ## Mobile, deep links y voz
 
-`apps/mobile/app.config.ts` valida la variante, configura identifiers, scheme,
-icon/splash placeholder y permisos iOS/Android. Un enlace tiene forma
-`shopping-app-dev://join/CODE` (o scheme de staging/production). Anonymous Auth
-se restaura desde SecureStore; desinstalar la app puede perder esa identidad
-hasta que exista account linking.
+La interpretación con AI desactivado, su vocabulario compartido y los comandos de
+evaluación se describen en [Interpretación local de voz](docs/local-voice-parser.md).
 
-Voz requiere development build y dispositivo con reconocimiento disponible.
+`apps/mobile/app.config.ts` valida la variante, configura identifiers, scheme,
+icon/splash placeholder y permisos iOS/Android. Las invitaciones nuevas usan seis
+cifras y enlaces `https://shoppingapp.ebia.cloud/join/CODE`, con siete días de
+validez y hasta 100 usos. Los códigos caducados pueden asignarse de nuevo y las
+invitaciones antiguas se conservan. Configuración del subdominio del VPS y de los
+App Links / Universal Links: [docs/invitation-links.md](docs/invitation-links.md).
+Los schemes por variante siguen disponibles como respaldo. Anonymous Auth
+se restaura desde SecureStore; desinstalar la app puede perder esa identidad
+hasta que se vincule una cuenta.
+
+En Ajustes, una identidad anónima sin grupos solo ofrece iniciar sesión. Con
+grupos también puede proteger sus datos vinculando una cuenta. Una sesión iniciada
+muestra únicamente sus proveedores vinculados y el botón de cerrar sesión; este
+espera a que no haya cambios locales pendientes y limpia la caché sincronizada
+antes de cambiar de identidad. Se usa Google y Apple mediante OAuth
+PKCE. La vinculación conserva la identidad anónima y sus datos; iniciar sesión
+con una cuenta existente sustituye la sesión local después de mostrar una
+advertencia. Para habilitarlo en cada proyecto Supabase remoto:
+
+1. Activa **Enable Manual Linking** en Authentication > Providers.
+2. Configura Google y Apple con sus credenciales propias del entorno.
+3. Añade `shopping-app-dev://auth/callback`,
+   `shopping-app-staging://auth/callback` o
+   `shopping-app://auth/callback` a las redirect URLs permitidas según la
+   variante desplegada.
+
+Los secretos de Google y Apple nunca forman parte del bundle móvil. La
+configuración local deja ambos proveedores desactivados hasta que existan
+credenciales válidas.
+
+Voz requiere una build Android/iOS con el módulo nativo (no Expo Go) y un
+dispositivo con reconocimiento disponible.
 Solo solicita permisos al empezar, muestra transcript/preview y añade únicamente
-las líneas confirmadas. No persiste audio.
+las líneas confirmadas. La voz siempre se convierte a texto con el transcriptor
+nativo habitual, sin llamadas a OpenAI para el audio. Con `AI` desactivado,
+el parser local interpreta ese texto. Con `AI` activado, `gpt-6-luna` extrae
+productos, cantidades, tamaños, envases, variantes y marcas del texto completo
+con JSON Schema estricto, a través de una función autenticada de Supabase.
+Solo se envía el texto a OpenAI, nunca audio. El reconocedor nativo puede utilizar
+los servicios del sistema operativo; no se fuerza reconocimiento offline.
+Máximo 8000 caracteres y 40 productos. La función tiene timeout de 45 segundos
+y el cliente de 60 segundos.
+Si falla la interpretación, se conserva el texto para reintentar sin grabar o
+utilizar explícitamente el parser local. Los productos ambiguos requieren selección.
+
+La migración `20261003100000_voice_ai_and_package_type.sql` conserva el tipo de
+envase en un enum nullable (4 bytes cuando está presente, sin índice adicional).
+Las agrupaciones anidadas se aplanan a envases individuales con su tamaño; el
+texto original confirmado conserva la agrupación dicha. No se almacenan audio,
+respuestas completas de IA, prompts ni historiales de peticiones. Los contadores
+de cuota ocupan como máximo una fila por usuario y una global; se reutilizan
+y se eliminan con el usuario. La migración posterior
+`20261003110000_voice_ai_text_only.sql` elimina únicamente los contadores de audio
+obsoletos y rechaza ese ámbito de cuota, incluso si la primera migración ya se
+había aplicado. Límite de extracción: 6 peticiones/minuto/usuario,
+60/día/usuario y 500/día globales (UTC), contando también los intentos fallidos.
+Las sesiones anónimas autenticadas de la app están sujetas a esos mismos límites.
+
+La extracción usa Responses con `store: false`, sin herramientas y con prompt
+versionado en código. No significa retención cero por parte del proveedor:
+consulta [los controles de datos de OpenAI](https://developers.openai.com/api/docs/guides/your-data).
+Antes de producción, aplica las migraciones, despliega `extract-shopping-intents` y la
+actualización móvil, revoca las credenciales del proveedor anterior y prueba voz
+en dispositivos Android/iOS reales. Los tests normales no consumen API.
+
+Si llegaste a desplegar la antigua función de audio, elimínala del proyecto
+Supabase objetivo y retira su variable obsoleta del servidor (también del archivo
+local de secretos si la añadiste):
+
+```powershell
+pnpm exec supabase functions delete transcribe-audio
+pnpm exec supabase secrets unset OPENAI_TRANSCRIPTION_MODEL
+```
+
+No uses `functions deploy --prune`: podría eliminar otras funciones ajenas a voz.
+Genera otra APK después de actualizar el código y retirar las dependencias de
+audio; las instrucciones de build de abajo siguen siendo válidas.
+
+Comparación manual (consume API, clave solo en el entorno del terminal):
+
+```powershell
+$env:RUN_LIVE_VOICE_AI_TESTS='true'
+# OPENAI_API_KEY debe estar ya configurada de forma segura en este terminal.
+$env:OPENAI_EVAL_MODELS='gpt-6-luna,gpt-5.6-luna'
+pnpm exec vitest run packages/voice-parser/src/ai-contract.live.test.ts
+```
+
+Repite con `OPENAI_EXTRACTION_REASONING=low` para comparar precisión, latencia
+y tokens. El corpus es inicial: añade transcripciones reales anonimizadas antes
+de afirmar una mejora cuantificada. Estos tests validan texto, no micrófonos ni
+la precisión de reconocimiento del audio.
 
 ### Android
 
@@ -193,12 +303,25 @@ pnpm dlx eas-cli login
 Set-Location apps/mobile
 pnpm dlx eas-cli init
 pnpm dlx eas-cli build --platform android --profile staging
+pnpm dlx eas-cli build --platform android --profile production-apk
 pnpm dlx eas-cli build --platform android --profile production
 ```
 
 Antes configura en EAS las dos variables públicas Supabase del entorno. EAS
 solicitará o reutilizará el keystore; conserva su custodia. Verifica el enlace
 de invitación y voz sobre el AAB/APK resultante.
+
+`production-apk` genera una APK release instalable directamente con el nombre,
+identifier, scheme y canal de producción. Usa las variables del entorno EAS
+`production`: si comparte backend con staging, configura allí la misma URL y
+clave pública de Supabase. `production` genera un AAB para Google Play.
+
+`app.json` registra `expo-build-properties`, heredado por `app.config.ts`,
+para comprimir bibliotecas nativas en la APK y habilitar minificación R8 y
+eliminación de recursos no utilizados en builds release. El tamaño final debe
+medirse después de compilar y las funciones nativas deben probarse en un
+dispositivo. `supabase db push` solo es necesario si hay migraciones pendientes;
+se ejecuta desde la raíz del repositorio y no forma parte de la compilación.
 
 ### iOS
 
@@ -262,7 +385,7 @@ atómicas, checked, Realtime, outbox offline, búsqueda/ofertas, alta de product
 preview/confirmación de voz y comparación con total/cobertura/no encontrados/
 stale/promos.
 
-Parciales: discovery de Alcampo/Eroski, búsqueda live de Mercadona, recuperación
+Parciales: discovery de Alcampo, búsqueda live de Mercadona, recuperación
 de identidad anónima tras desinstalar, telemetría UX de reintentos Realtime y
 assets/metadata de store definitivos. Deuda adicional: retención de
 `price_history`, breaker distribuido, checkpoint de catálogos grandes y Basic

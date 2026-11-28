@@ -1,15 +1,15 @@
 begin;
 
-select plan(23);
+select plan(24);
 
 select has_table('public', 'ingestion_runtime_config', 'central runtime configuration exists');
 select has_table('public', 'provider_job_schedules', 'provider schedules exist');
 select has_column('public', 'refresh_requests', 'next_attempt_at', 'refresh retries have a due time');
 select has_function('public', 'dispatch_due_provider_jobs', '{}'::text[], 'scheduler dispatch RPC exists');
 select is(
-  (select price_refresh_interval_minutes < catalog_sync_interval_minutes from public.ingestion_runtime_config),
+  (select price_refresh_interval_minutes <= catalog_sync_interval_minutes from public.ingestion_runtime_config),
   true,
-  'price refresh is configured more frequently than catalog sync'
+  'catalog sync is never configured more frequently than price refresh'
 );
 select is(
   (select refresh_request_max_attempts from public.ingestion_runtime_config),
@@ -39,6 +39,27 @@ update public.provider_sync_runs
 set status = 'succeeded', finished_at = now()
 where market_id = '90000000-0000-4000-8000-000000000001';
 
+delete from public.retailer_market_postal_codes
+where retailer_id = '00000000-0000-4000-8000-000000000001'
+  and postal_code = '50009';
+insert into public.retailer_market_postal_codes (retailer_id, market_id, postal_code)
+values (
+  '00000000-0000-4000-8000-000000000001',
+  '90000000-0000-4000-8000-000000000001',
+  '50009'
+);
+delete from public.retailer_products;
+insert into public.retailer_products (
+  retailer_id, market_id, external_id, name, observed_at, last_seen_at
+) values (
+  '00000000-0000-4000-8000-000000000001',
+  '90000000-0000-4000-8000-000000000001',
+  'scheduler-product',
+  'Scheduler product',
+  now(),
+  now()
+);
+
 insert into public.groups (id, name)
 values ('91000000-0000-4000-8000-000000000001', 'Scheduled ingestion group');
 insert into public.shopping_lists (id, group_id, name, postal_code)
@@ -55,12 +76,61 @@ select lives_ok(
 );
 select is(
   (select count(*) from public.refresh_requests where status = 'PENDING'),
-  5::bigint,
-  'one independent price job per capable provider plus the catalog job is queued'
+  (
+    select count(*)
+    from public.retailers retailer
+    cross join (
+      select distinct postal_code from public.shopping_lists
+      union
+      select distinct postal_code from public.retailer_market_postal_codes
+    ) scope
+    cross join lateral (
+      select 'PRICE_REFRESH'
+      where 'PRICE_REFRESH' = any(retailer.capabilities)
+        and exists (
+          select 1
+          from public.retailer_market_postal_codes mapping
+          join public.retailer_products product
+            on product.retailer_id = mapping.retailer_id
+           and product.market_id = mapping.market_id
+           and product.active
+          where mapping.retailer_id = retailer.id
+            and mapping.postal_code = scope.postal_code
+        )
+      union all
+      select 'CATALOG_SYNC'
+      where 'CATALOG' = any(retailer.capabilities)
+    ) request_kind
+    where retailer.operational_status <> 'DISABLED'
+  ),
+  'one independent job per provider capability and postal scope is queued'
 );
 select is(
-  (select count(*) from public.refresh_requests where request_type = 'CATALOG_SYNC'),
+  (
+    select count(*)
+    from public.refresh_requests
+    where request_type = 'PRICE_REFRESH'
+  ),
   1::bigint,
+  'price refresh is only queued for a provider market with active products'
+);
+select set_eq(
+  $$
+    select retailer_id, postal_code
+    from public.refresh_requests
+    where request_type = 'CATALOG_SYNC'
+  $$,
+  $$
+    select retailer.id, scope.postal_code
+    from public.retailers retailer
+    cross join (
+      select distinct postal_code from public.shopping_lists
+      union
+      select distinct postal_code from public.retailer_market_postal_codes
+    ) scope
+    where retailer.operational_status <> 'DISABLED'
+      and 'CATALOG' = any(retailer.capabilities)
+  $$,
   'catalog is only scheduled for providers with catalog capability'
 );
 

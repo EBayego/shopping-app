@@ -2,6 +2,7 @@ import { isRetailer, type Retailer } from "@shopping-app/domain";
 import {
   ObservedIngestionError,
   silentLogger,
+  safeError,
   PriceRefreshPipeline,
   RetailerIngestionPipeline,
   type PriceRefreshStore,
@@ -19,6 +20,7 @@ export interface RefreshRequest {
   request_type: "PRICE_REFRESH" | "CATALOG_SYNC";
   postal_code: string;
   product_ids: string[];
+  coverageSince?: Date;
 }
 
 interface RefreshRequestRow {
@@ -27,8 +29,18 @@ interface RefreshRequestRow {
   request_type: RefreshRequest["request_type"];
   postal_code: string;
   product_ids: string[];
+  requested_by: string;
+  requested_at: string;
+  metadata?: { coverageSince?: string };
   retailers?: { code?: unknown };
 }
+
+interface RefreshCompletionRow {
+  status: "PENDING" | "SUCCEEDED" | "FAILED";
+}
+
+export type RefreshCompletionOutcome =
+  "succeeded" | "retry_scheduled" | "failed";
 
 export interface RefreshQueue {
   claim(workerId: string): Promise<RefreshRequest | undefined>;
@@ -36,7 +48,7 @@ export interface RefreshQueue {
     requestId: string,
     succeeded: boolean,
     error?: string,
-  ): Promise<void>;
+  ): Promise<RefreshCompletionOutcome>;
 }
 
 export interface RefreshExecutor {
@@ -50,17 +62,21 @@ export class RefreshRequestWorker {
     private readonly workerId: string,
   ) {}
 
-  async runOnce(): Promise<"idle" | "succeeded" | "failed"> {
+  async runOnce(): Promise<
+    "idle" | "succeeded" | "retry_scheduled" | "failed"
+  > {
     const request = await this.queue.claim(this.workerId);
     if (request === undefined) return "idle";
     try {
       await this.executor.execute(request);
-      await this.queue.complete(request.id, true);
-      return "succeeded";
     } catch (error) {
-      await this.queue.complete(request.id, false, sanitizeError(error));
-      return "failed";
+      return this.queue.complete(request.id, false, sanitizeError(error));
     }
+    const outcome = await this.queue.complete(request.id, true);
+    if (outcome !== "succeeded") {
+      throw new Error(`Successful refresh completed as ${outcome}`);
+    }
+    return outcome;
   }
 }
 
@@ -78,6 +94,13 @@ export class PipelineRefreshExecutor implements RefreshExecutor {
     } catch (error) {
       if (!(error instanceof ObservedIngestionError)) {
         const message = sanitizeError(error);
+        this.logger.error("ingestion.preflight_failed", {
+          retailer,
+          strategy: request.request_type,
+          postalCode: request.postal_code,
+          requestId: request.id,
+          error: { ...safeError(error), message },
+        });
         try {
           await this.store.recordPreflightFailure?.({
             retailer,
@@ -102,13 +125,19 @@ export class PipelineRefreshExecutor implements RefreshExecutor {
     request: RefreshRequest,
     retailer: Retailer,
   ): Promise<void> {
+    const scope = {
+      postalCode: request.postal_code,
+      ...(request.coverageSince === undefined
+        ? {}
+        : { coverageSince: request.coverageSince }),
+    };
     if (request.request_type === "PRICE_REFRESH") {
       const result = await new PriceRefreshPipeline(
         createPriceRefreshStrategy(retailer),
         this.store,
         { logger: this.logger },
       ).refresh({
-        postalCode: request.postal_code,
+        ...scope,
         ...(request.product_ids.length === 0
           ? {}
           : { productIds: request.product_ids }),
@@ -122,11 +151,16 @@ export class PipelineRefreshExecutor implements RefreshExecutor {
       }
       return;
     }
-    await new RetailerIngestionPipeline(
+    const result = await new RetailerIngestionPipeline(
       createCatalogStrategy(retailer),
       this.store,
       { logger: this.logger },
-    ).ingest({ postalCode: request.postal_code });
+    ).ingest(scope);
+    if (result.status !== "succeeded") {
+      throw new ObservedIngestionError(
+        new Error(`CATALOG_SYNC completed with status ${result.status}`),
+      );
+    }
   }
 }
 
@@ -147,7 +181,7 @@ export class SupabaseRefreshQueue implements RefreshQueue {
 
   async claim(workerId: string): Promise<RefreshRequest | undefined> {
     const rows = await this.request<RefreshRequestRow[]>(
-      "/rest/v1/rpc/claim_refresh_request?select=id,retailer_id,request_type,postal_code,product_ids,retailers(code)",
+      "/rest/v1/rpc/claim_refresh_request?select=id,retailer_id,request_type,postal_code,product_ids,requested_by,requested_at,metadata,retailers(code)",
       {
         method: "POST",
         body: JSON.stringify({ claiming_worker_id: workerId }),
@@ -159,12 +193,20 @@ export class SupabaseRefreshQueue implements RefreshQueue {
     if (typeof code !== "string") {
       throw new TypeError("Claimed refresh request has no retailer code");
     }
+    const coverageSince =
+      row.requested_by === "scheduler"
+        ? new Date(row.metadata?.coverageSince ?? row.requested_at)
+        : undefined;
     return {
       id: row.id,
       retailer_code: code,
       request_type: row.request_type,
       postal_code: row.postal_code,
       product_ids: row.product_ids,
+      ...(coverageSince === undefined ||
+      !Number.isFinite(coverageSince.getTime())
+        ? {}
+        : { coverageSince }),
     };
   }
 
@@ -172,15 +214,28 @@ export class SupabaseRefreshQueue implements RefreshQueue {
     requestId: string,
     succeeded: boolean,
     error?: string,
-  ): Promise<void> {
-    await this.request("/rest/v1/rpc/complete_refresh_request", {
-      method: "POST",
-      body: JSON.stringify({
-        target_request_id: requestId,
-        succeeded,
-        completion_error: error ?? null,
-      }),
-    });
+  ): Promise<RefreshCompletionOutcome> {
+    const rows = await this.request<RefreshCompletionRow[]>(
+      "/rest/v1/rpc/complete_refresh_request?select=status",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          target_request_id: requestId,
+          succeeded,
+          completion_error: error ?? null,
+        }),
+      },
+    );
+    switch (rows[0]?.status) {
+      case "SUCCEEDED":
+        return "succeeded";
+      case "PENDING":
+        return "retry_scheduled";
+      case "FAILED":
+        return "failed";
+      default:
+        throw new Error("Refresh completion returned no final status");
+    }
   }
 
   private async request<T = unknown>(
@@ -212,7 +267,13 @@ function parseRetailer(value: string): Retailer {
 
 export function sanitizeError(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
-  return message
+  const { httpStatus, transportKind, networkCode } = safeError(error);
+  const diagnostics = [
+    typeof httpStatus === "number" ? `HTTP ${httpStatus}` : undefined,
+    typeof transportKind === "string" ? transportKind : undefined,
+    typeof networkCode === "string" ? networkCode : undefined,
+  ].filter((value): value is string => value !== undefined);
+  return `${message}${diagnostics.length === 0 ? "" : ` (${diagnostics.join(", ")})`}`
     .replaceAll(
       /(authorization|api[_-]?key|service[_-]?role|password|secret|token)\s*[:=]\s*[^\s,;]+/gi,
       "$1=[REDACTED]",

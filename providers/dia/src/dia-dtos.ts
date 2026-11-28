@@ -12,7 +12,7 @@ export interface DiaProductAnalyticsDto {
 }
 
 export interface DiaSearchPricesDto {
-  currency?: string;
+  currency: "EUR";
   discountPercentage?: number;
   isClubPrice?: boolean;
   isPromoPrice?: boolean;
@@ -28,15 +28,35 @@ export interface DiaSearchItemDto {
   image?: string;
   category?: string;
   subcategory?: string;
-  objectId?: string;
   skuId: string;
   unitsInStock?: number;
   url?: string;
   prices?: DiaSearchPricesDto;
 }
 
+export interface DiaProductDetailDto extends DiaSearchItemDto {
+  unitsInStock: number;
+  prices: DiaSearchPricesDto;
+}
+
 export interface DiaSearchPageDto {
   postalCode?: string;
+  pageNumber: number;
+  pageSize: number;
+  totalPages: number;
+  totalItems: number;
+  items: DiaSearchItemDto[];
+}
+
+export interface DiaMenuCategoryDto {
+  id: string;
+  name: string;
+  link: string;
+  children: DiaMenuCategoryDto[];
+}
+
+export interface DiaCatalogPageDto {
+  categoryId: string;
   pageNumber: number;
   pageSize: number;
   totalPages: number;
@@ -97,11 +117,11 @@ function parseDiaSearchPrices(value: unknown): DiaSearchPricesDto | undefined {
     return undefined;
   }
   const price = asFiniteNumber(value.price);
-  if (price === undefined || price < 0) {
+  const currency = asNonEmptyString(value.currency)?.toUpperCase();
+  if (price === undefined || price < 0 || currency !== "EUR") {
     return undefined;
   }
 
-  const currency = optionalString(value.currency);
   const discountPercentage = optionalNumber(value.discount_percentage);
   const isClubPrice = optionalBoolean(value.is_club_price);
   const isPromoPrice = optionalBoolean(value.is_promo_price);
@@ -111,7 +131,7 @@ function parseDiaSearchPrices(value: unknown): DiaSearchPricesDto | undefined {
 
   return {
     price,
-    ...(currency === undefined ? {} : { currency }),
+    currency,
     ...(discountPercentage === undefined ? {} : { discountPercentage }),
     ...(isClubPrice === undefined ? {} : { isClubPrice }),
     ...(isPromoPrice === undefined ? {} : { isPromoPrice }),
@@ -135,10 +155,10 @@ function parseDiaSearchItem(value: unknown): DiaSearchItemDto | undefined {
   const image = optionalString(value.image);
   const category = optionalString(value.l1_category_description);
   const subcategory = optionalString(value.l2_category_description);
-  const objectId = optionalString(value.object_id);
   const unitsInStock = optionalNumber(value.units_in_stock);
   const url = optionalString(value.url);
   const prices = parseDiaSearchPrices(value.prices);
+  if (value.prices != null && prices === undefined) return undefined;
 
   return {
     skuId,
@@ -147,11 +167,42 @@ function parseDiaSearchItem(value: unknown): DiaSearchItemDto | undefined {
     ...(image === undefined ? {} : { image }),
     ...(category === undefined ? {} : { category }),
     ...(subcategory === undefined ? {} : { subcategory }),
-    ...(objectId === undefined ? {} : { objectId }),
     ...(unitsInStock === undefined ? {} : { unitsInStock }),
     ...(url === undefined ? {} : { url }),
     ...(prices === undefined ? {} : { prices }),
   };
+}
+
+export function parseDiaProductDetail(
+  payload: unknown,
+): DiaProductDetailDto | undefined {
+  if (!isRecord(payload) || !isRecord(payload.product)) return undefined;
+  const product = payload.product;
+  if (!isRecord(product.primary_info)) return undefined;
+  const images: readonly unknown[] = Array.isArray(product.images)
+    ? product.images
+    : [];
+  const breadcrumb: readonly unknown[] = Array.isArray(product.breadcrumb)
+    ? product.breadcrumb
+    : [];
+  const root = breadcrumb[0];
+  const leaf = breadcrumb[1];
+  const dto = parseDiaSearchItem({
+    ...product,
+    display_name: product.primary_info.title,
+    image: images[0],
+    l1_category_description: isRecord(root) ? root.title : undefined,
+    l2_category_description: isRecord(leaf) ? leaf.title : undefined,
+  });
+  if (
+    dto === undefined ||
+    dto.prices === undefined ||
+    dto.unitsInStock === undefined ||
+    dto.unitsInStock < 0
+  ) {
+    return undefined;
+  }
+  return { ...dto, prices: dto.prices, unitsInStock: dto.unitsInStock };
 }
 
 export function parseDiaSearchPage(
@@ -205,56 +256,95 @@ export function parseDiaSearchPage(
   };
 }
 
+function parseDiaMenuCategory(value: unknown): DiaMenuCategoryDto | undefined {
+  if (!isRecord(value)) return undefined;
+  const id = asNonEmptyString(value.id);
+  const name = asNonEmptyString(value.name);
+  const link = asNonEmptyString(value.link);
+  if (
+    id === undefined ||
+    !/^L\d+$/.test(id) ||
+    name === undefined ||
+    link === undefined ||
+    !link.startsWith("/") ||
+    link.startsWith("//") ||
+    link.includes("?") ||
+    link.includes("#") ||
+    !link.endsWith(`/c/${id}`)
+  ) {
+    return undefined;
+  }
+  const rawChildren = value.children;
+  if (rawChildren != null && !Array.isArray(rawChildren)) return undefined;
+  const children = (Array.isArray(rawChildren) ? rawChildren : []).map(
+    parseDiaMenuCategory,
+  );
+  return children.some((child) => child === undefined)
+    ? undefined
+    : {
+        id,
+        name,
+        link,
+        children: children as DiaMenuCategoryDto[],
+      };
+}
+
+export function parseDiaMenu(
+  payload: unknown,
+): DiaMenuCategoryDto[] | undefined {
+  if (!isRecord(payload) || !Array.isArray(payload.categories))
+    return undefined;
+  const categories = payload.categories.map(parseDiaMenuCategory);
+  return categories.length === 0 ||
+    categories.some((category) => category === undefined)
+    ? undefined
+    : (categories as DiaMenuCategoryDto[]);
+}
+
+export function parseDiaCatalogPage(
+  payload: unknown,
+): DiaCatalogPageDto | undefined {
+  if (!isRecord(payload) || !isRecord(payload.pagination)) return undefined;
+  const categoryId = asNonEmptyString(payload.selected_category_id);
+  const pageNumber = asNonNegativeInteger(payload.pagination.page_number);
+  const pageSize = asNonNegativeInteger(payload.pagination.page_size);
+  const totalPages = asNonNegativeInteger(payload.pagination.total_pages);
+  const totalItems = asNonNegativeInteger(payload.total_items);
+  if (
+    categoryId === undefined ||
+    !/^L\d+$/.test(categoryId) ||
+    pageNumber === undefined ||
+    pageSize === undefined ||
+    totalPages === undefined ||
+    totalItems === undefined
+  ) {
+    return undefined;
+  }
+  const rawItems = payload.plp_items;
+  if (!Array.isArray(rawItems) && totalItems !== 0) return undefined;
+  const items = (Array.isArray(rawItems) ? rawItems : []).map(
+    parseDiaSearchItem,
+  );
+  return items.some((item) => item === undefined)
+    ? undefined
+    : {
+        categoryId,
+        pageNumber,
+        pageSize,
+        totalPages,
+        totalItems,
+        items: items as DiaSearchItemDto[],
+      };
+}
+
 function findProductRecord(
   payload: unknown,
   expectedExternalId: string,
 ): Record<string, unknown> | undefined {
-  if (!isRecord(payload)) {
+  if (!isRecord(payload) || !isRecord(payload.page_product_analytics))
     return undefined;
-  }
-
-  if (
-    ("externalId" in payload || "item_id" in payload) &&
-    ("name" in payload || "item_name" in payload)
-  ) {
-    return payload;
-  }
-
-  const pageProducts = payload.page_product_analytics;
-  if (isRecord(pageProducts)) {
-    const candidate = pageProducts[expectedExternalId];
-    if (isRecord(candidate)) {
-      return candidate;
-    }
-  }
-
-  for (const key of ["product", "data", "item"] as const) {
-    const candidate = payload[key];
-    if (
-      isRecord(candidate) &&
-      "externalId" in candidate &&
-      "name" in candidate
-    ) {
-      return candidate;
-    }
-  }
-
-  for (const key of ["items", "products"] as const) {
-    const candidates = payload[key];
-    if (Array.isArray(candidates)) {
-      for (const candidate of candidates as readonly unknown[]) {
-        if (
-          isRecord(candidate) &&
-          "externalId" in candidate &&
-          "name" in candidate
-        ) {
-          return candidate;
-        }
-      }
-    }
-  }
-
-  return undefined;
+  const candidate = payload.page_product_analytics[expectedExternalId];
+  return isRecord(candidate) ? candidate : undefined;
 }
 
 export function parseDiaProductAnalytics(

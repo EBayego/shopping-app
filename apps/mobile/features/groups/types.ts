@@ -1,10 +1,17 @@
 import type { Database } from "@shopping-app/database";
+import type { ShoppingPackageType } from "@shopping-app/voice-parser";
 
 export type Group = Database["public"]["Tables"]["groups"]["Row"];
 export type ShoppingList =
   Database["public"]["Tables"]["shopping_lists"]["Row"];
-export type ShoppingIntent =
+type ShoppingIntentRow =
   Database["public"]["Tables"]["shopping_intents"]["Row"];
+// SQLite snapshots created by earlier versions do not contain the new fields.
+export type ShoppingIntent = Omit<
+  ShoppingIntentRow,
+  "linked_offer_id" | "product_link"
+> &
+  Partial<Pick<ShoppingIntentRow, "linked_offer_id" | "product_link">>;
 export type GroupMember = Database["public"]["Tables"]["group_members"]["Row"];
 export type Profile = Database["public"]["Tables"]["profiles"]["Row"];
 
@@ -49,7 +56,22 @@ export interface AddShoppingIntentInput {
   packageCount?: number;
   packageSize?: number;
   packageUnit?: string;
+  packageType?: ShoppingPackageType;
   totalAmount?: number;
   brandPreference?: string;
   variant?: string;
+}
+
+export interface EditShoppingIntentInput {
+  rawText: string;
+  normalizedName: string;
+  requestedQuantity: number;
+  requestedUnit: string | null;
+  packageCount: number | null;
+  packageSize: number | null;
+  packageUnit: string | null;
+  packageType?: ShoppingPackageType | null;
+  totalAmount: number | null;
+  brandPreference: string | null;
+  variant: string | null;
 }

@@ -1,4 +1,8 @@
 import type { ProviderHealth } from "@shopping-app/domain";
+import {
+  ProductNotFoundError,
+  ProviderUnavailableError,
+} from "@shopping-app/retailer-contracts";
 
 import { silentLogger } from "./logger.js";
 import { ObservedIngestionError } from "./observed-ingestion-error.js";
@@ -87,6 +91,7 @@ export class PriceRefreshPipeline {
         dryRun: true,
         attempted: selected.length,
         failures: [],
+        retiredProductIds: [],
         status: "succeeded",
       };
     }
@@ -99,7 +104,29 @@ export class PriceRefreshPipeline {
     });
     try {
       const candidates = await this.store.listPriceRefreshCandidates(session);
-      const selected = selection.select(candidates, request.productIds);
+      const scheduled =
+        request.coverageSince !== undefined && !request.productIds?.length;
+      const coverageStart =
+        scheduled && request.coverageSince !== undefined
+          ? await this.store.findRecentObservationStart?.(
+              session,
+              request.coverageSince,
+              true,
+            )
+          : undefined;
+      const selected = selection
+        .select(candidates, request.productIds)
+        .filter(
+          ({ offerObservedAt }) =>
+            coverageStart === undefined ||
+            offerObservedAt === undefined ||
+            offerObservedAt < coverageStart,
+        );
+      await this.strategy.prepareRefresh(
+        selected.map((candidate) => candidate.retailerProductExternalId),
+        market,
+        this.executor,
+      );
       const outcomes = await Promise.all(
         selected.map(async (candidate) => {
           try {
@@ -127,12 +154,19 @@ export class PriceRefreshPipeline {
             }
             return { offers, candidate } as const;
           } catch (error) {
+            if (error instanceof ProductNotFoundError) {
+              return {
+                retiredProductId: candidate.retailerProductExternalId,
+              } as const;
+            }
             return {
               failure: {
                 retailerProductExternalId: candidate.retailerProductExternalId,
                 error: safeError(error),
               } satisfies PriceRefreshFailure,
-              transient: isTransientProviderError(error),
+              unavailable:
+                error instanceof ProviderUnavailableError ||
+                isTransientProviderError(error),
             } as const;
           }
         }),
@@ -143,6 +177,10 @@ export class PriceRefreshPipeline {
       const failures = outcomes.flatMap((outcome) =>
         "failure" in outcome ? [outcome.failure] : [],
       );
+      const retiredProductIds = outcomes.flatMap((outcome) =>
+        "retiredProductId" in outcome ? [outcome.retiredProductId] : [],
+      );
+      await this.store.deactivateProducts(session, retiredProductIds);
       const status =
         failures.length === 0
           ? "succeeded"
@@ -152,7 +190,9 @@ export class PriceRefreshPipeline {
       const health = await this.completionHealth(
         market.retailer,
         status,
-        outcomes.some((outcome) => "transient" in outcome && outcome.transient),
+        outcomes.some(
+          (outcome) => "unavailable" in outcome && outcome.unavailable,
+        ),
         failures.length,
       );
       const prepared = this.persistence.prepare(market, {
@@ -165,12 +205,18 @@ export class PriceRefreshPipeline {
         health,
         status,
         {
+          ...(scheduled ? { scheduled } : {}),
           attempted: selected.length,
           failed: failures.length,
+          retired: retiredProductIds.length,
+          retiredProductIds,
           failureProductIds: failures.map(
             (failure) => failure.retailerProductExternalId,
           ),
         },
+        failures.length === 0
+          ? undefined
+          : `${failures.length} product price refreshes failed`,
       );
       this.logger.info("price_refresh.completed", {
         retailer: market.retailer,
@@ -179,6 +225,8 @@ export class PriceRefreshPipeline {
         attempted: selected.length,
         succeeded: offers.length,
         failed: failures.length,
+        retired: retiredProductIds.length,
+        ...(failures.length === 0 ? {} : { failures }),
       });
       return {
         retailer: market.retailer,
@@ -189,6 +237,7 @@ export class PriceRefreshPipeline {
         syncRunId: session.runId,
         attempted: selected.length,
         failures,
+        retiredProductIds,
         status,
       };
     } catch (error) {
@@ -200,14 +249,14 @@ export class PriceRefreshPipeline {
   private async completionHealth(
     retailer: ProviderHealth["retailer"],
     status: PriceRefreshResult["status"],
-    hasTransientFailure: boolean,
+    hasAvailabilityFailure: boolean,
     failureCount: number,
   ): Promise<ProviderHealth> {
     if (status !== "succeeded") {
       return {
         retailer,
         status:
-          status === "failed" && hasTransientFailure
+          status === "failed" && hasAvailabilityFailure
             ? "unavailable"
             : "degraded",
         checkedAt: this.now(),

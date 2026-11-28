@@ -17,6 +17,7 @@ export type {
   SelectedPriceRefreshProduct,
 } from "./price-refresh-policy.js";
 export { PriceRefreshIngestionStrategy } from "./price-refresh-strategy.js";
+export { CatalogPriceRefreshIngestionStrategy } from "./catalog-price-refresh-strategy.js";
 export {
   CatalogIngestionStrategy,
   SearchIngestionStrategy,
@@ -27,12 +28,17 @@ export {
   CircuitOpenError,
   ProviderExecutor,
   isTransientProviderError,
+  safeError,
 } from "./resilience.js";
 export type {
   CircuitBreakerOptions,
   CatalogIngestionRequest,
   FinishSyncRunInput,
+  IncrementalIngestionCollectionResult,
+  IngestionCollectionFailure,
+  IngestionCollectionResult,
   IngestionOptions,
+  IngestionObservationConsumer,
   IngestionRequest,
   IngestionResult,
   IngestionScope,

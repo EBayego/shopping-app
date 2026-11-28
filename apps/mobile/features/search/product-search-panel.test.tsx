@@ -41,17 +41,14 @@ vi.mock("./queries", () => ({
 }));
 
 const result: ProductSearchResult = {
-  canonicalProduct: {
-    id: "canonical-1",
+  concept: {
+    id: "concept-1",
     name: "Leche semidesnatada",
     normalizedName: "leche semidesnatada",
-    brand: null,
     category: "Lácteos",
-    variant: "semidesnatada",
-    gtin: null,
-    packageSize: 1,
-    packageUnit: "l",
-    packageCount: null,
+    defaultAmount: 1,
+    defaultUnit: "l",
+    selectionPolicy: "CHEAPEST_COVERING",
   },
   retailerProducts: [
     {
@@ -66,8 +63,8 @@ const result: ProductSearchResult = {
       packageCount: null,
       imageUrl: "https://example.test/milk.png",
       productUrl: null,
-      matchType: "EXACT",
-      matchConfidence: "HIGH",
+      classificationConfidence: "HIGH",
+      standard: true,
     },
   ],
   offers: [
@@ -126,7 +123,7 @@ describe("ProductSearchPanel interactions", () => {
     expect(screenText(renderer)).toContain("como item libre");
   });
 
-  it("selects a canonical product", async () => {
+  it("selects a product concept", async () => {
     mocks.state.data = [result];
     const onSelectProduct = vi.fn();
     const renderer = await searchedPanel("leche", { onSelectProduct });
@@ -140,6 +137,141 @@ describe("ProductSearchPanel interactions", () => {
     expect(onSelectProduct).toHaveBeenCalledWith(result);
   });
 
+  it("links a concrete offer and market without exposing the free-add action", async () => {
+    mocks.state.data = [result];
+    const onSelectOffer = vi.fn();
+    const onSelectProduct = vi.fn();
+    const renderer = await renderPanel({
+      mode: "link",
+      initialQuery: "leche",
+      onSelectOffer,
+      onSelectProduct,
+    });
+    expect(screenText(renderer)).toContain("Enlazar producto");
+    expect(screenText(renderer)).not.toContain("como item libre");
+    await act(() =>
+      press(
+        renderer.root.findByProps({
+          accessibilityLabel: "Enlazar Leche semidesnatada Hacendado de DIA",
+        }),
+      ),
+    );
+    expect(onSelectOffer).toHaveBeenCalledWith(result, result.offers[0]);
+    expect(onSelectProduct).not.toHaveBeenCalled();
+  });
+
+  it("shows pasta shapes for a generic link and prepared pasta only when requested", async () => {
+    mocks.state.data = [
+      namedOfferResult("meal", "Pasta con pollo al pesto"),
+      namedOfferResult("spirals", "Espirales de trigo duro"),
+      namedOfferResult("spaghetti", "Espaguetis"),
+      namedOfferResult("toothpaste", "Pasta de dientes"),
+    ];
+    const renderer = await searchedPanel("pasta", { mode: "link" });
+    expect(screenText(renderer)).toContain("Espirales de trigo duro");
+    expect(screenText(renderer)).toContain("Espaguetis");
+    expect(screenText(renderer)).not.toContain("Pasta con pollo al pesto");
+    expect(screenText(renderer)).not.toContain("Pasta de dientes");
+
+    await act(() => changeText(searchInput(renderer), "pasta con pollo"));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(350);
+    });
+    expect(screenText(renderer)).toContain("Pasta con pollo al pesto");
+    expect(screenText(renderer)).not.toContain("Espaguetis");
+  });
+
+  it("pins the selected link and removes its duplicate search offer", async () => {
+    mocks.state.data = [
+      namedOfferResult("alternative", "Espaguetis"),
+      namedOfferResult("linked", "Fideos cabellín"),
+    ];
+    const onRemoveLink = vi.fn();
+    const renderer = await renderPanel({
+      mode: "link",
+      initialQuery: "pasta",
+      onRemoveLink,
+      selectedLink: {
+        offerId: "offer",
+        productId: "linked",
+        marketId: "market-1",
+        productName: "Fideos cabellín",
+        retailerId: "retailer-1",
+        retailerCode: "DIA",
+        retailerName: "DIA",
+        price: 0.84,
+        observedAt: "2026-11-14T00:00:00Z",
+        source: "automatic",
+        approximate: false,
+        imageUrl: null,
+        packageSize: 500,
+        packageUnit: "g",
+        packageCount: null,
+        referenceAmount: null,
+        referenceUnit: null,
+      },
+    });
+
+    const text = screenText(renderer);
+    expect(text).toContain("✓ Seleccionado");
+    expect(text.indexOf("Fideos cabellín")).toBeLessThan(
+      text.indexOf("Espaguetis"),
+    );
+    expect(text.match(/Fideos cabellín/g)).toHaveLength(1);
+    await act(() => press(buttonByText(renderer, "Quitar enlace")));
+    expect(onRemoveLink).toHaveBeenCalledOnce();
+  });
+
+  it("does not suggest dishes or another protein when linking generic meat", async () => {
+    mocks.state.data = [
+      namedOfferResult("meal", "Carne con tomate"),
+      namedOfferResult("pizza", "Pizza de carne"),
+      namedOfferResult("fish", "Filetes de merluza"),
+      namedOfferResult("cut", "Filetes de ternera"),
+    ];
+    const renderer = await searchedPanel("carne", { mode: "link" });
+    expect(screenText(renderer)).toContain("Filetes de ternera");
+    expect(screenText(renderer)).not.toMatch(
+      /Carne con tomate|Pizza de carne|Filetes de merluza/,
+    );
+
+    await act(() => changeText(searchInput(renderer), "carne con tomate"));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(350);
+    });
+    expect(screenText(renderer)).toContain("Carne con tomate");
+    expect(screenText(renderer)).not.toContain("Filetes de ternera");
+  });
+
+  it("uses the same product for the thumbnail, brand and package on a grouped card", async () => {
+    const spirals = namedOfferResult("spirals", "Espirales");
+    const spaghetti = namedOfferResult("spaghetti", "Espaguetis");
+    mocks.state.data = [
+      {
+        concept: { ...result.concept!, name: "Pasta" },
+        retailerProducts: [
+          {
+            ...spirals.retailerProducts[0]!,
+            imageUrl: null,
+            brand: "Marca sin foto",
+            packageSize: 1,
+          },
+          {
+            ...spaghetti.retailerProducts[0]!,
+            brand: "Marca de la foto",
+            packageSize: 0.5,
+          },
+        ],
+        offers: [...spirals.offers, ...spaghetti.offers],
+      },
+    ];
+    const renderer = await searchedPanel("pasta", { mode: "link" });
+    expect(normalizedScreenText(renderer)).toContain(
+      "Pasta Marca de la foto 0,5 L",
+    );
+    expect(screenText(renderer)).not.toContain("Marca sin foto");
+  });
+
   it("adds unmatched text as a free item", async () => {
     mocks.state.data = [];
     const onAddFreeItem = vi.fn();
@@ -148,6 +280,22 @@ describe("ProductSearchPanel interactions", () => {
     });
     await act(() => press(buttonByText(renderer, "como item libre")));
     expect(onAddFreeItem).toHaveBeenCalledWith("regalo para Marta");
+  });
+
+  it("offers voice entry from the end of the search field", async () => {
+    const onVoicePress = vi.fn();
+    const renderer = await renderPanel({ onVoicePress, onClose: undefined });
+
+    await act(() => {
+      press(
+        renderer.root.findByProps({
+          accessibilityLabel: "Añadir productos por voz",
+        }),
+      );
+    });
+
+    expect(onVoicePress).toHaveBeenCalledOnce();
+    expect(screenText(renderer)).not.toContain("Añadir producto");
   });
 
   it("renders retailer offer details without claiming real-time pricing", async () => {
@@ -163,15 +311,18 @@ describe("ProductSearchPanel interactions", () => {
     expect(text).not.toContain("tiempo real");
   });
 
-  it("marks stale offers discreetly", async () => {
+  it.each([
+    ["STALE", "Precio desactualizado"],
+    ["VERY_STALE", "Precio muy antiguo"],
+  ] as const)("shows the warning for %s", async (freshness, label) => {
     mocks.state.data = [
       {
         ...result,
-        offers: [{ ...result.offers[0]!, freshness: "VERY_STALE" }],
+        offers: [{ ...result.offers[0]!, freshness }],
       },
     ];
     const renderer = await searchedPanel("leche");
-    expect(screenText(renderer)).toContain("Dato antiguo");
+    expect(screenText(renderer)).toContain(label);
   });
 
   it("shows an error and retries the backend query", async () => {
@@ -183,6 +334,17 @@ describe("ProductSearchPanel interactions", () => {
     expect(mocks.refetch).toHaveBeenCalledOnce();
   });
 });
+
+function namedOfferResult(id: string, name: string): ProductSearchResult {
+  const source = result.offers[0]!;
+  return {
+    concept: null,
+    retailerProducts: [{ ...result.retailerProducts[0]!, id, name }],
+    offers: [
+      { ...source, retailerProduct: { ...source.retailerProduct, id, name } },
+    ],
+  };
+}
 
 async function renderPanel(
   overrides: Partial<React.ComponentProps<typeof ProductSearchPanel>> = {},

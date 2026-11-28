@@ -1,72 +1,63 @@
 # AlcampoProvider: viabilidad técnica
 
-## Estado recomendado
+## Estado real
 
-**DEGRADED (experimental).** El contrato de detalle de producto puede parsearse y
-mapearse de forma determinista a partir de fixtures, pero las capacidades live no
-son reproducibles sin un contexto legítimo procedente de una sesión de navegador.
-Sin ese contexto, el provider informa estado `unavailable` y no realiza requests.
+**DEGRADED (revalidado el 13 de agosto de 2026).** El provider implementa
+`resolveMarket`, `CATALOG`, `getProduct` y `PRICE_REFRESH`. Una sesión Node limpia
+puede resolver el mercado 50009 y el flujo completo ha terminado correctamente
+en ejecuciones live, pero AWS WAF responde de forma intermitente con un challenge
+`202`. Por ello no puede garantizarse un barrido completo de las 3534 categorías.
 
-## Endpoint confirmado
+No se fabrica ni se intenta obtener un token WAF, no se automatiza el challenge
+y no se copian cookies o cabeceras sensibles de los HAR.
 
-Sólo se considera confirmado:
+## Resolución de mercado
+
+El flujo reproducible usa:
+
+1. `GET /` y el `initial-state-script` para obtener contexto de sesión;
+2. búsqueda de área por código postal;
+3. detalle del área, que ya contiene coordenadas, CP y dirección formateada;
+4. creación de `temporary-delivery-destination`;
+5. lectura de `delivery-address` y validación de entrega a domicilio;
+6. activación de sesión con el destino y la región resueltos.
+
+El antiguo lookup adicional por coordenadas no forma parte del flujo: devolvía
+HTTP 400 desde Node y repetía datos que ya proporciona el detalle del área.
+
+## Catálogo y productos
+
+El árbol v1 se parsea en DTOs internos. Las páginas SSR aportan el `ItemList`
+autoritativo y el `initial-state-script` relaciona `retailerProductId` con el UUID
+interno. Cuando la relación está completa se usa:
 
 ```text
-GET https://www.compraonline.alcampo.es/api/webproductpagews/v5/products/bop?retailerProductId={id}
+PUT /api/webproductpagews/v6/products
 ```
 
-No se implementan ni se presuponen endpoints de búsqueda, catálogo, creación de
-sesión, selección de tienda o resolución de código postal.
+Los lotes contienen como máximo 24 UUID internos, igual que el tráfico observado.
+Para detalle y refresh dirigido se usa:
 
-## Información confirmada
+```text
+GET /api/webproductpagews/v5/products/bop?retailerProductId={id}
+```
 
-Una respuesta válida contiene `productId`, `retailerProductId`, `type`, `name`,
-`brand`, `packSizeDescription`, `price`, `unitPrice`, `available`, `catchweight`,
-`categoryPath`, `images` y `promotions`. El caso observado `70212` es
-`CATCHWEIGHT`, con peso mínimo/típico/máximo aproximado de 300/400/500 g. El
-fixture conserva el ejemplo observado de 4,78 EUR y 11,95 EUR/kg y no contiene
-cookies ni tokens. Imágenes y promociones se conservan como datos externos sin
-interpretar porque no se ha confirmado el contrato de sus elementos.
+La respuesta v5 se desenvuelve desde `{ product }`. Se admiten IDs numéricos y
+alfanuméricos con guiones. Las llamadas `product-pages` de portada y
+`cxhub/featured-products` observadas en los HAR son decoración/recomendaciones y
+no participan en la ingestión.
 
-## HTTP 403 y contexto de sesión
+## Precios y promociones
 
-Una petición HTTP mínima fuera del navegador devuelve HTTP 403. La petición que
-sí funciona dentro del navegador incluye, entre otro contexto, las cookies
-`global_sid` y `aws-waf-token` y la cabecera `x-csrf-token`.
+Se confirman `REGULAR` y `CATCHWEIGHT`, unidades por pieza, kilogramo, litro y
+100 ml, y promociones `OFFER` y `LOYALTY`. Un precio por 100 ml se normaliza a
+EUR/l. `promotions: null` equivale a ausencia de promociones. Solo se persiste
+`promoPrice` cuando el contrato proporciona un importe exacto.
 
-El provider no obtiene, fabrica, renueva ni rota esos valores. No automatiza
-challenges, CAPTCHA ni ningún mecanismo de AWS WAF. Sólo permite una request live
-si el consumidor proporciona explícitamente un `AlcampoSessionContext`, o si
-están presentes todas estas variables de entorno:
+## Límite operativo
 
-- `ALCAMPO_GLOBAL_SID`
-- `ALCAMPO_AWS_WAF_TOKEN`
-- `ALCAMPO_CSRF_TOKEN`
-- `ALCAMPO_MARKET_ID`
-- `ALCAMPO_POSTAL_CODE`
-
-`ALCAMPO_MARKET_ID` y `ALCAMPO_POSTAL_CODE` identifican el mercado ya seleccionado
-por el contexto legítimo; no implican que el provider sepa seleccionar una tienda.
-Los secretos no se registran, persisten ni incluyen en fixtures.
-
-## Pendiente de resolver
-
-- Un procedimiento reproducible, autorizado y mantenible para entregar contexto
-  de sesión legítimo sin copiar credenciales manualmente.
-- Confirmar si las tres credenciales observadas son suficientes y estables; un
-  contexto suministrado puede seguir recibiendo HTTP 403.
-- Confirmar los contratos internos de `images` y `promotions` antes de mapearlos.
-- Confirmar la relación entre la sesión, la tienda, el código postal y los precios.
-- Descubrir y validar por separado capacidades de búsqueda y catálogo, sin
-  inferir endpoints a partir de nombres o de terceros.
-
-## Condiciones para pasar a ACTIVE
-
-1. Existencia de un flujo oficial o autorizado y reproducible para obtener y
-   renovar el contexto requerido, sin eludir AWS WAF.
-2. Selección de tienda/mercado confirmada y trazable para evitar mezclar precios.
-3. Tests live repetibles en CI o en un entorno operativo autorizado, activados de
-   forma explícita y con secretos gestionados fuera del repositorio.
-4. Estabilidad observada del endpoint, manejo acordado de expiración/403 y
-   monitorización de cambios de contrato.
-5. Confirmación de las capacidades adicionales antes de declararlas disponibles.
+Los parsers y mappers procesan todas las respuestas autoritativas de los HAR y
+las pruebas live han confirmado mercado, categoría, producto y refresh. Aun así,
+el challenge WAF puede afectar HTML SSR, batches v6 y detalle v5 después de varias
+peticiones. El estado debe permanecer `DEGRADED`; un resultado live aislado no
+convierte el catálogo completo en una capacidad garantizada.

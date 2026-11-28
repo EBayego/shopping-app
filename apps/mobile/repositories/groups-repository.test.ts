@@ -1,7 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getSupabaseClient } from "../services/supabase";
-import { addShoppingIntent, createGroup, joinGroup } from "./groups-repository";
+import {
+  addShoppingIntent,
+  createGroup,
+  editShoppingIntent,
+  generateGroupInvite,
+  joinGroup,
+  shoppingSyncBackend,
+} from "./groups-repository";
 
 vi.mock("../services/supabase", () => ({ getSupabaseClient: vi.fn() }));
 
@@ -71,10 +78,52 @@ describe("groups repository RPCs", () => {
     await expect(joinGroup("INVALID")).rejects.toBe(invalidInvite);
   });
 
+  it("genera invitaciones reutilizables para compartir con un grupo", async () => {
+    const rpc = vi.fn().mockResolvedValue({
+      data: "ABCD-EF01-2345-6789-ABCD-EF01",
+      error: null,
+    });
+    useClient({ rpc });
+
+    await expect(generateGroupInvite("group-1")).resolves.toBe(
+      "ABCD-EF01-2345-6789-ABCD-EF01",
+    );
+    expect(rpc).toHaveBeenCalledWith("generate_group_invite", {
+      target_group_id: "group-1",
+      expires_in: "7 days",
+      allowed_uses: 100,
+    });
+  });
+
+  it("sincroniza el borrado de una lista solo dentro de su grupo", async () => {
+    const listFilter = vi.fn().mockResolvedValue({ error: null });
+    const groupFilter = vi.fn().mockReturnValue({ eq: listFilter });
+    const remove = vi.fn().mockReturnValue({ eq: groupFilter });
+    const from = vi.fn().mockReturnValue({ delete: remove });
+    useClient({ from });
+    const operation = {
+      kind: "delete_list",
+      groupId: "group-1",
+      shoppingListId: "list-1",
+      operationId: "delete-list-1",
+      createdAt: "2026-11-07T12:00:00Z",
+    } as const;
+
+    await expect(shoppingSyncBackend.apply(operation)).resolves.toBeUndefined();
+    expect(from).toHaveBeenCalledWith("shopping_lists");
+    expect(remove).toHaveBeenCalledOnce();
+    expect(groupFilter).toHaveBeenCalledWith("group_id", "group-1");
+    expect(listFilter).toHaveBeenCalledWith("id", "list-1");
+
+    const error = new Error("Network request failed");
+    listFilter.mockResolvedValueOnce({ error });
+    await expect(shoppingSyncBackend.apply(operation)).rejects.toBe(error);
+  });
+
   it("asocia un resultado seleccionado con el producto canónico", async () => {
     const intent = {
       id: "intent-1",
-      canonical_product_id: "canonical-1",
+      product_concept_id: "concept-1",
     };
     const rpc = vi.fn().mockResolvedValue({ data: intent, error: null });
     useClient({ rpc });
@@ -85,7 +134,7 @@ describe("groups repository RPCs", () => {
         {
           rawText: "Leche semidesnatada",
           normalizedName: "leche semidesnatada",
-          canonicalProductId: "canonical-1",
+          productConceptId: "concept-1",
         },
         "operation-1",
       ),
@@ -95,7 +144,7 @@ describe("groups repository RPCs", () => {
       shopping_list_id: "list-1",
       raw_text: "Leche semidesnatada",
       normalized_name: "leche semidesnatada",
-      canonical_product_id: "canonical-1",
+      product_concept_id: "concept-1",
     });
   });
 
@@ -115,6 +164,45 @@ describe("groups repository RPCs", () => {
       shopping_list_id: "list-1",
       raw_text: "Regalo para Marta",
       normalized_name: "regalo para marta",
+    });
+  });
+
+  it("edita todos los campos estructurados del item", async () => {
+    const intent = { id: "intent-1", normalized_name: "yogur" };
+    const rpc = vi.fn().mockResolvedValue({ data: intent, error: null });
+    useClient({ rpc });
+
+    await expect(
+      editShoppingIntent(
+        "intent-1",
+        {
+          rawText: "Yogur natural",
+          normalizedName: "yogur",
+          requestedQuantity: 3,
+          requestedUnit: "unit",
+          packageCount: 3,
+          packageSize: 4,
+          packageUnit: "unit",
+          totalAmount: 12,
+          brandPreference: "Danone",
+          variant: "natural",
+        },
+        "operation-3",
+      ),
+    ).resolves.toBe(intent);
+    expect(rpc).toHaveBeenCalledWith("edit_shopping_product_operation", {
+      operation_id: "operation-3",
+      intent_id: "intent-1",
+      raw_text: "Yogur natural",
+      normalized_name: "yogur",
+      requested_quantity: 3,
+      requested_unit: "unit",
+      package_count: 3,
+      package_size: 4,
+      package_unit: "unit",
+      total_amount: 12,
+      brand_preference: "Danone",
+      variant: "natural",
     });
   });
 });

@@ -49,6 +49,35 @@ describe("ShoppingSyncEngine", () => {
     expect(backend.applied).toEqual(["first", "second", "third"]);
   });
 
+  it("changes package count and total together for packaged items", () => {
+    const fixture = detailFixture();
+    const detail: GroupDetail = {
+      ...fixture,
+      intents: [
+        {
+          ...fixture.intents[0]!,
+          raw_text: "tres botes de dos kilos de tomate triturado",
+          normalized_name: "tomate triturado",
+          requested_quantity: 3,
+          requested_unit: "unit",
+          package_count: 3,
+          package_size: 2,
+          package_unit: "kg",
+          total_amount: 6,
+        },
+      ],
+    };
+
+    expect(
+      applyOperationLocally(detail, quantity("package", "increment"))
+        .intents[0],
+    ).toMatchObject({
+      requested_quantity: 4,
+      package_count: 4,
+      total_amount: 8,
+    });
+  });
+
   it("syncs persisted changes when reconnect is triggered", async () => {
     const store = new MemoryStore(detailFixture());
     await store.enqueue(toggle("offline", true));
@@ -59,6 +88,63 @@ describe("ShoppingSyncEngine", () => {
 
     expect(backend.applied).toEqual(["offline"]);
     expect((await store.getSyncStatus()).pendingCount).toBe(0);
+  });
+
+  it("keeps a deleted list hidden while a pending delete is retried", async () => {
+    const fixture = detailFixture();
+    const otherList = { ...fixture.lists[0]!, id: "list-2" };
+    const otherIntent = {
+      ...intentFixture("intent-2"),
+      shopping_list_id: otherList.id,
+    };
+    const detail = {
+      ...fixture,
+      lists: [...fixture.lists, otherList],
+      intents: [...fixture.intents, otherIntent],
+    };
+    const store = new MemoryStore(detail);
+    const backend = new Backend("delete-list");
+    backend.snapshot = detail;
+    const engine = new ShoppingSyncEngine(store, backend);
+    await store.enqueue({
+      kind: "delete_list",
+      operationId: "delete-list",
+      groupId: "group-1",
+      shoppingListId: "list-1",
+      createdAt: NOW,
+    });
+
+    expect(store.detail.lists).toEqual([otherList]);
+    expect(store.detail.intents).toEqual([otherIntent]);
+
+    expect((await engine.sync()).interrupted).toBe(true);
+    expect(store.detail.lists).toEqual([otherList]);
+    expect(store.detail.intents).toEqual([otherIntent]);
+
+    expect((await engine.sync()).applied).toBe(1);
+    expect(store.operations).toHaveLength(0);
+    expect(backend.snapshot).toEqual(store.detail);
+  });
+
+  it("does not restore a pending new item if another member deleted its list", async () => {
+    const store = new MemoryStore(detailFixture());
+    await store.enqueue({
+      kind: "add_intent",
+      operationId: "add-before-delete",
+      groupId: "group-1",
+      shoppingListId: "list-1",
+      localIntent: intentFixture("local:add-before-delete"),
+      createdAt: NOW,
+    });
+
+    await store.replaceWithServerSnapshot({
+      ...detailFixture(),
+      lists: [],
+      intents: [],
+    });
+
+    expect(store.detail.intents).toHaveLength(0);
+    expect(await store.nextPending()).not.toBeNull();
   });
 
   it("continues a partial replay from the failed operation", async () => {
@@ -90,7 +176,7 @@ describe("ShoppingSyncEngine", () => {
     expect(status.conflictCount).toBe(1);
     expect(store.operations[0]?.operation).toMatchObject({
       operationId: "edit-deleted",
-      rawText: "Pan integral",
+      input: { rawText: "Pan integral" },
     });
     expect(store.detail.intents).toHaveLength(0);
   });
@@ -348,10 +434,13 @@ function intentFixture(id: string): ShoppingIntent {
     package_count: null,
     package_size: null,
     package_unit: null,
+    package_type: null,
     total_amount: null,
     brand_preference: null,
     variant: null,
-    canonical_product_id: null,
+    product_concept_id: null,
+    concept_resolution_method: null,
+    concept_resolution_score: null,
     checked: false,
     created_by: "user-1",
     created_at: NOW,
@@ -390,8 +479,18 @@ function edit(operationId: string, rawText: string): ShoppingOperation {
     operationId,
     groupId: "group-1",
     intentId: "intent-1",
-    rawText,
-    normalizedName: rawText.toLowerCase(),
+    input: {
+      rawText,
+      normalizedName: rawText.toLowerCase(),
+      requestedQuantity: 1,
+      requestedUnit: null,
+      packageCount: null,
+      packageSize: null,
+      packageUnit: null,
+      totalAmount: null,
+      brandPreference: null,
+      variant: null,
+    },
     createdAt: NOW,
   };
 }

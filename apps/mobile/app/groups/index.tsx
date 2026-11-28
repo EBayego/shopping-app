@@ -7,11 +7,14 @@ import { AppInput } from "../../components/app-input";
 import { Screen } from "../../components/screen";
 import { ScreenState } from "../../components/screen-state";
 import { useGroupsQuery } from "../../features/groups/queries";
+import { normalizeInviteCode } from "../../features/groups/invites";
 import { getErrorMessage } from "../../lib/errors";
-import { colors, spacing } from "../../lib/theme";
+import { useThemedStyles } from "../../features/theme/theme-context";
+import { spacing, type ThemeColors } from "../../lib/theme";
 import { useUiStore } from "../../stores/ui-store";
 
 export default function GroupsScreen() {
+  const styles = useThemedStyles(createStyles);
   const groups = useGroupsQuery();
   const [inviteCode, setInviteCode] = useState("");
   const isHelpVisible = useUiStore((state) => state.isGroupHelpVisible);
@@ -89,7 +92,6 @@ export default function GroupsScreen() {
               style={({ pressed }) => [styles.card, pressed && styles.pressed]}
             >
               <Text style={styles.cardTitle}>{group.name}</Text>
-              <Text style={styles.muted}>Abrir listas →</Text>
             </Pressable>
           ))}
         </View>
@@ -102,7 +104,7 @@ export default function GroupsScreen() {
           autoCorrect={false}
           label="Código"
           onChangeText={setInviteCode}
-          placeholder="Pega el código recibido"
+          placeholder="Código de 6 cifras o enlace recibido"
           value={inviteCode}
         />
         <AppButton
@@ -111,7 +113,7 @@ export default function GroupsScreen() {
           onPress={() =>
             router.push({
               pathname: "/join/[inviteCode]",
-              params: { inviteCode: inviteCode.trim() },
+              params: { inviteCode: normalizeInviteCode(inviteCode) },
             })
           }
         >
@@ -134,36 +136,41 @@ export default function GroupsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  headerActions: { flexDirection: "row", gap: spacing.sm },
-  empty: { paddingVertical: spacing.xl, alignItems: "center", gap: spacing.sm },
-  title: { color: colors.text, fontSize: 22, fontWeight: "800" },
-  muted: { color: colors.muted, lineHeight: 21 },
-  list: { gap: spacing.sm },
-  card: {
-    backgroundColor: colors.surface,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing.md,
-    gap: spacing.xs,
-  },
-  pressed: { opacity: 0.7 },
-  cardTitle: { color: colors.text, fontSize: 18, fontWeight: "700" },
-  joinBox: {
-    marginTop: spacing.md,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-    paddingTop: spacing.lg,
-    gap: spacing.md,
-  },
-  sectionTitle: { color: colors.text, fontSize: 18, fontWeight: "700" },
-  helpLink: { color: colors.primary, fontWeight: "700", textAlign: "center" },
-  helpText: { color: colors.muted, textAlign: "center", lineHeight: 21 },
-  pendingInvite: {
-    backgroundColor: colors.successBackground,
-    borderRadius: 14,
-    padding: spacing.md,
-    gap: spacing.sm,
-  },
-});
+const createStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
+    headerActions: { flexDirection: "row", gap: spacing.sm },
+    empty: {
+      paddingVertical: spacing.xl,
+      alignItems: "center",
+      gap: spacing.sm,
+    },
+    title: { color: colors.text, fontSize: 22, fontWeight: "800" },
+    muted: { color: colors.muted, lineHeight: 21 },
+    list: { gap: spacing.sm },
+    card: {
+      backgroundColor: colors.surface,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: colors.border,
+      padding: spacing.md,
+      gap: spacing.xs,
+    },
+    pressed: { opacity: 0.7 },
+    cardTitle: { color: colors.text, fontSize: 18, fontWeight: "700" },
+    joinBox: {
+      marginTop: spacing.md,
+      borderTopWidth: 1,
+      borderTopColor: colors.border,
+      paddingTop: spacing.lg,
+      gap: spacing.md,
+    },
+    sectionTitle: { color: colors.text, fontSize: 18, fontWeight: "700" },
+    helpLink: { color: colors.primary, fontWeight: "700", textAlign: "center" },
+    helpText: { color: colors.muted, textAlign: "center", lineHeight: 21 },
+    pendingInvite: {
+      backgroundColor: colors.successBackground,
+      borderRadius: 14,
+      padding: spacing.md,
+      gap: spacing.sm,
+    },
+  });
