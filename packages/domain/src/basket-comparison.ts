@@ -122,16 +122,26 @@ export function compareBaskets(
 ): BasketComparison[] {
   const memberships = new Set(options.memberships ?? []);
   const uniqueRetailers = [...new Set(retailers)];
+  const candidatesByRetailer = new Map<
+    Retailer,
+    Map<string, BasketOfferCandidate[]>
+  >();
+  for (const candidate of candidates) {
+    let byIntent = candidatesByRetailer.get(candidate.retailer);
+    if (!byIntent) {
+      byIntent = new Map();
+      candidatesByRetailer.set(candidate.retailer, byIntent);
+    }
+    const bucket = byIntent.get(candidate.intentId);
+    if (bucket) bucket.push(candidate);
+    else byIntent.set(candidate.intentId, [candidate]);
+  }
   const comparisons = uniqueRetailers.map((retailer) => {
-    const retailerCandidates = candidates.filter(
-      (candidate) => candidate.retailer === retailer,
-    );
+    const retailerCandidates = candidatesByRetailer.get(retailer);
     const lines = intents.map((intent) =>
       buildLine(
         intent,
-        retailerCandidates.filter(
-          (candidate) => candidate.intentId === intent.id,
-        ),
+        retailerCandidates?.get(intent.id) ?? [],
         memberships.has(retailer),
       ),
     );

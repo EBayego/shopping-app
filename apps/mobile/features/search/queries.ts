@@ -10,7 +10,8 @@ export const productSearchKeys = {
 export function useProductSearchQuery(shoppingListId: string, query: string) {
   return useQuery({
     queryKey: productSearchKeys.list(shoppingListId, query),
-    queryFn: () => searchProductsForList(shoppingListId, query),
+    queryFn: ({ signal }) =>
+      searchProductsForList(shoppingListId, query, 20, signal),
     enabled: query.length >= 2,
     staleTime: 60_000,
     retry: 1,

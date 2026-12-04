@@ -9,6 +9,7 @@ import { getSupabaseClient } from "../services/supabase";
 import { getBasketComparisons } from "./basket-comparison-repository";
 import { addShoppingIntent } from "./groups-repository";
 import { listSupermarketsForShoppingList } from "./supermarket-preferences-repository";
+import { queryClient } from "../lib/query-client";
 
 vi.mock("../services/supabase", () => ({ getSupabaseClient: vi.fn() }));
 vi.mock("./supermarket-preferences-repository", () => ({
@@ -21,6 +22,7 @@ const INTENT_ID = "91000000-0000-4000-8000-000000000001";
 describe("flujo integrado de leche 2 l", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    queryClient.clear();
     vi.mocked(listSupermarketsForShoppingList).mockResolvedValue([
       {
         retailerId: "retailer-dia",

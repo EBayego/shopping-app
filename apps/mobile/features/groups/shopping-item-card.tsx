@@ -1,4 +1,5 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
+import { memo } from "react";
 import { classifyOfferFreshness } from "@shopping-app/domain";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useThemedStyles, useTheme } from "../theme/theme-context";
@@ -13,7 +14,7 @@ import { productIcon } from "./product-icons";
 import { readProductLink } from "./product-links";
 import type { ShoppingIntent } from "./types";
 
-export function ShoppingItemCard({
+export const ShoppingItemCard = memo(function ShoppingItemCard({
   intent,
   onEdit,
   onDelete,
@@ -134,7 +135,7 @@ export function ShoppingItemCard({
       </View>
     </View>
   );
-}
+});
 
 const createStyles = (colors: ThemeColors) =>
   StyleSheet.create({

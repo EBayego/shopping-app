@@ -10,12 +10,18 @@ import {
   createLocalIntent,
   enqueueShoppingOperation,
   getOfflineGroupDetail,
+  isGroupAccessError,
   listOfflineGroups,
 } from "../../offline/offline-shopping-repository";
 import { useOfflineSync } from "../../offline/offline-sync-provider";
 import { groupKeys } from "./query-keys";
 import type { AddShoppingIntentInput, EditShoppingIntentInput } from "./types";
+import type { GroupSummary } from "./types";
 import type { ShoppingOperation } from "../../offline/types";
+import {
+  invalidateGroupListQueries,
+  invalidateListQueries,
+} from "./reconcile-queries";
 import {
   automaticallyLinkProducts,
   undoAutomaticProductLinks,
@@ -23,22 +29,49 @@ import {
 
 export function useGroupsQuery() {
   const session = useSession();
+  const queryClient = useQueryClient();
   const profileId =
     session.status === "ready" ? session.session.user.id : "signed-out";
   return useQuery({
     queryKey: groupKeys.list(profileId),
-    queryFn: listOfflineGroups,
+    networkMode: "always",
+    queryFn: ({ signal, queryKey }) =>
+      listOfflineGroups(signal, {
+        profileId,
+        onCached: (cached) => {
+          if (queryClient.getQueryData(queryKey) === undefined)
+            queryClient.setQueryData(queryKey, cached);
+        },
+      }),
     enabled: session.status === "ready",
   });
 }
 
 export function useGroupDetailQuery(groupId: string) {
   const session = useSession();
+  const queryClient = useQueryClient();
   const profileId =
     session.status === "ready" ? session.session.user.id : "signed-out";
   return useQuery({
     queryKey: groupKeys.detail(profileId, groupId),
-    queryFn: ({ signal }) => getOfflineGroupDetail(groupId, signal),
+    networkMode: "always",
+    retry: (count, error) => !isGroupAccessError(error) && count < 1,
+    queryFn: ({ signal, queryKey }) =>
+      getOfflineGroupDetail(groupId, signal, {
+        profileId,
+        onCached: (cached) => {
+          if (queryClient.getQueryData(queryKey) === undefined)
+            queryClient.setQueryData(queryKey, cached);
+        },
+      }).catch((error: unknown) => {
+        if (isGroupAccessError(error)) {
+          queryClient.setQueryData<readonly GroupSummary[]>(
+            groupKeys.list(profileId),
+            (groups) => groups?.filter((group) => group.id !== groupId),
+          );
+        }
+        throw error;
+      }),
     enabled: session.status === "ready" && groupId.length > 0,
   });
 }
@@ -69,6 +102,7 @@ export function useAddIntentMutation(groupId: string) {
   const queryClient = useQueryClient();
   const sync = useOfflineSync();
   return useMutation({
+    networkMode: "always",
     mutationFn: async ({
       shoppingListId,
       rawText,
@@ -107,6 +141,7 @@ export function useToggleIntentMutation(groupId: string) {
   const queryClient = useQueryClient();
   const sync = useOfflineSync();
   return useMutation({
+    networkMode: "always",
     mutationFn: ({
       intentId,
       checked,
@@ -133,6 +168,7 @@ export function useLinkProductMutation(groupId: string) {
   const queryClient = useQueryClient();
   const sync = useOfflineSync();
   return useMutation({
+    networkMode: "always",
     mutationFn: (
       input: Omit<
         Extract<ShoppingOperation, { kind: "link_product" }>,
@@ -161,13 +197,10 @@ export function useAutomaticProductLinksMutation(groupId: string) {
       operationId: string;
     }) => automaticallyLinkProducts(shoppingListId, operationId),
     onSettled: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: groupKeys.detailScope(groupId),
-        }),
-        queryClient.invalidateQueries({ queryKey: ["basket-comparison"] }),
-        queryClient.invalidateQueries({ queryKey: ["product-search"] }),
-      ]);
+      await queryClient.invalidateQueries({
+        queryKey: groupKeys.detailScope(groupId),
+      });
+      await invalidateGroupListQueries(queryClient, groupId);
     },
   });
 }
@@ -183,13 +216,10 @@ export function useUndoProductLinksMutation(groupId: string) {
       operationId: string;
     }) => undoAutomaticProductLinks(batchId, operationId),
     onSettled: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: groupKeys.detailScope(groupId),
-        }),
-        queryClient.invalidateQueries({ queryKey: ["basket-comparison"] }),
-        queryClient.invalidateQueries({ queryKey: ["product-search"] }),
-      ]);
+      await queryClient.invalidateQueries({
+        queryKey: groupKeys.detailScope(groupId),
+      });
+      await invalidateGroupListQueries(queryClient, groupId);
     },
   });
 }
@@ -198,6 +228,7 @@ export function useEditIntentMutation(groupId: string) {
   const queryClient = useQueryClient();
   const sync = useOfflineSync();
   return useMutation({
+    networkMode: "always",
     mutationFn: (variables: {
       intentId: string;
       input: EditShoppingIntentInput;
@@ -218,6 +249,7 @@ export function useChangeIntentQuantityMutation(groupId: string) {
   const queryClient = useQueryClient();
   const sync = useOfflineSync();
   return useMutation({
+    networkMode: "always",
     mutationFn: (variables: {
       intentId: string;
       direction: "increment" | "decrement";
@@ -238,6 +270,7 @@ export function useDeleteIntentMutation(groupId: string) {
   const queryClient = useQueryClient();
   const sync = useOfflineSync();
   return useMutation({
+    networkMode: "always",
     mutationFn: (variables: { intentId: string; operationId: string }) =>
       enqueueShoppingOperation({
         kind: "delete_intent",
@@ -254,6 +287,7 @@ export function useUpdatePostalCodeMutation(groupId: string) {
   const queryClient = useQueryClient();
   const sync = useOfflineSync();
   return useMutation({
+    networkMode: "always",
     mutationFn: ({
       shoppingListId,
       postalCode,
@@ -303,12 +337,19 @@ function completeLocalMutation(
   detail: Awaited<ReturnType<typeof enqueueShoppingOperation>>,
   sync: { refreshStatus: () => Promise<void>; syncNow: () => void },
 ): void {
+  const previousListIds = queryClient
+    .getQueriesData<Awaited<ReturnType<typeof enqueueShoppingOperation>>>({
+      queryKey: groupKeys.detailScope(groupId),
+    })
+    .flatMap(([, previous]) => previous?.lists.map((list) => list.id) ?? []);
   queryClient.setQueriesData(
     { queryKey: groupKeys.detailScope(groupId), type: "active" },
     detail,
   );
   void sync.refreshStatus();
-  void queryClient.invalidateQueries({ queryKey: ["basket-comparison"] });
-  void queryClient.invalidateQueries({ queryKey: ["product-search"] });
+  void invalidateListQueries(queryClient, [
+    ...previousListIds,
+    ...detail.lists.map((list) => list.id),
+  ]);
   sync.syncNow();
 }

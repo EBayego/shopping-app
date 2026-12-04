@@ -10,7 +10,7 @@ export const comparisonKeys = {
 export function useBasketComparisonQuery(shoppingListId: string) {
   return useQuery({
     queryKey: comparisonKeys.list(shoppingListId),
-    queryFn: () => getBasketComparisons(shoppingListId),
+    queryFn: ({ signal }) => getBasketComparisons(shoppingListId, signal),
     enabled: shoppingListId.length > 0,
   });
 }

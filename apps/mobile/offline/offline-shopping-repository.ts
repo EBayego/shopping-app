@@ -13,6 +13,21 @@ import { isNetworkOnline } from "./network-state";
 import { sqliteShoppingStore } from "./sqlite-shopping-store";
 import { ShoppingSyncEngine } from "./sync-engine";
 import type { ShoppingOperation } from "./types";
+import { throwIfAborted } from "../lib/abort";
+
+interface CacheOptions<T> {
+  profileId: string;
+  onCached: (cached: T) => void;
+}
+
+export function isGroupAccessError(error: unknown): boolean {
+  if (!error || typeof error !== "object" || !("code" in error)) return false;
+  return (
+    error.code === "42501" ||
+    error.code === "PGRST116" ||
+    error.code === "P0002"
+  );
+}
 
 export const shoppingSyncEngine = new ShoppingSyncEngine(
   sqliteShoppingStore,
@@ -22,36 +37,68 @@ export const shoppingSyncEngine = new ShoppingSyncEngine(
 export async function getOfflineGroupDetail(
   groupId: string,
   signal?: AbortSignal,
+  options?: CacheOptions<GroupDetail>,
 ): Promise<GroupDetail> {
   await sqliteShoppingStore.initialize();
+  throwIfAborted(signal);
+  const cached = await sqliteShoppingStore.getGroupDetail(
+    groupId,
+    options?.profileId,
+  );
+  throwIfAborted(signal);
+  if (cached) options?.onCached(cached);
   if (isNetworkOnline()) {
     try {
-      const remote = await getGroupDetail(groupId);
-      if (signal?.aborted) return remote;
-      await sqliteShoppingStore.replaceWithServerSnapshot(remote);
+      const remote = await getGroupDetail(groupId, signal);
+      throwIfAborted(signal);
+      await sqliteShoppingStore.replaceWithServerSnapshot(remote, signal);
       return (await sqliteShoppingStore.getGroupDetail(groupId)) ?? remote;
     } catch (error) {
-      const cached = await sqliteShoppingStore.getGroupDetail(groupId);
-      if (cached) return cached;
+      throwIfAborted(signal);
+      if (isGroupAccessError(error)) {
+        await sqliteShoppingStore.removeCachedGroup(groupId);
+        throw error;
+      }
+      // Re-read so edits made while the network request was pending survive.
+      const latest = await sqliteShoppingStore.getGroupDetail(
+        groupId,
+        options?.profileId,
+      );
+      if (latest) return latest;
       throw error;
     }
   }
-  const cached = await sqliteShoppingStore.getGroupDetail(groupId);
   if (!cached)
     throw new Error("Esta lista todavía no está disponible sin conexión.");
   return cached;
 }
 
-export async function listOfflineGroups(): Promise<readonly GroupSummary[]> {
+export async function listOfflineGroups(
+  signal?: AbortSignal,
+  options?: CacheOptions<readonly GroupSummary[]>,
+): Promise<readonly GroupSummary[]> {
   await sqliteShoppingStore.initialize();
+  throwIfAborted(signal);
+  const cached = await sqliteShoppingStore.listCachedGroups(options?.profileId);
+  throwIfAborted(signal);
+  if (cached.length > 0) options?.onCached(cached);
   if (isNetworkOnline()) {
     try {
-      return await listGroups();
+      const groups = await listGroups(signal);
+      throwIfAborted(signal);
+      if (options)
+        await sqliteShoppingStore.replaceGroupSummaries(
+          options.profileId,
+          groups,
+          signal,
+        );
+      return groups;
     } catch {
+      throwIfAborted(signal);
       // A cached group is more useful here than replacing the screen with a network error.
     }
   }
-  return sqliteShoppingStore.listCachedGroups();
+  return cached;
 }
 
 export async function enqueueShoppingOperation(

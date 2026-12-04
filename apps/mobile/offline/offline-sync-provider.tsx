@@ -18,6 +18,12 @@ import { AppState } from "react-native";
 
 import { useSession } from "../features/auth/session-provider";
 import { groupKeys } from "../features/groups/query-keys";
+import type { GroupDetail } from "../features/groups/types";
+import {
+  invalidateListQueries,
+  scheduleGroupReconciliation,
+  scheduleGroupsListReconciliation,
+} from "../features/groups/reconcile-queries";
 import { getErrorMessage } from "../lib/errors";
 import { setNetworkOnline } from "./network-state";
 import { shoppingSyncEngine } from "./offline-shopping-repository";
@@ -48,16 +54,25 @@ export function OfflineSyncProvider({ children }: PropsWithChildren) {
   const [status, setStatus] = useState<LocalSyncStatus>(EMPTY_STATUS);
   const running = useRef<Promise<void> | null>(null);
   const rerunRequested = useRef(false);
+  const syncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onlineRef = useRef(true);
   const profileId = session.status === "ready" ? session.session.user.id : null;
+  const currentProfileId = useRef(profileId);
+  currentProfileId.current = profileId;
+  const latestRun = useRef<() => void>(() => undefined);
 
   const refreshStatus = useCallback(async () => {
     await sqliteShoppingStore.initialize();
     setStatus(await sqliteShoppingStore.getSyncStatus());
   }, []);
 
-  const syncNow = useCallback(() => {
-    if (!onlineRef.current || !profileId) return;
+  const runSync = useCallback(() => {
+    if (
+      !onlineRef.current ||
+      !profileId ||
+      currentProfileId.current !== profileId
+    )
+      return;
     if (running.current) {
       rerunRequested.current = true;
       return;
@@ -65,13 +80,33 @@ export function OfflineSyncProvider({ children }: PropsWithChildren) {
     setIsSyncing(true);
     const task = shoppingSyncEngine
       .sync()
-      .then(async () => {
+      .then(async (result) => {
+        if (currentProfileId.current !== profileId) return;
         await refreshStatus();
-        await queryClient.invalidateQueries({ queryKey: groupKeys.root });
-        await queryClient.invalidateQueries({
-          queryKey: ["basket-comparison"],
-        });
-        await queryClient.invalidateQueries({ queryKey: ["product-search"] });
+        for (const groupId of result.affectedGroupIds) {
+          const previous = queryClient.getQueriesData<GroupDetail>({
+            queryKey: groupKeys.detailScope(groupId),
+          });
+          const detail = await sqliteShoppingStore.getGroupDetail(
+            groupId,
+            profileId,
+          );
+          if (detail) {
+            await queryClient.cancelQueries({
+              queryKey: groupKeys.detailScope(groupId),
+            });
+            queryClient.setQueriesData(
+              { queryKey: groupKeys.detailScope(groupId) },
+              detail,
+            );
+          }
+          await invalidateListQueries(queryClient, [
+            ...previous.flatMap(
+              ([, data]) => data?.lists.map((list) => list.id) ?? [],
+            ),
+            ...(detail?.lists.map((list) => list.id) ?? []),
+          ]);
+        }
       })
       .catch(async (error: unknown) => {
         const message = getErrorMessage(error);
@@ -90,42 +125,67 @@ export function OfflineSyncProvider({ children }: PropsWithChildren) {
         setIsSyncing(false);
         if (rerunRequested.current) {
           rerunRequested.current = false;
-          queueMicrotask(syncNow);
+          queueMicrotask(() => latestRun.current());
         }
       });
     running.current = task;
   }, [profileId, queryClient, refreshStatus]);
+  latestRun.current = runSync;
+
+  const syncNow = useCallback(() => {
+    if (syncTimer.current !== null) return;
+    syncTimer.current = setTimeout(() => {
+      syncTimer.current = null;
+      runSync();
+    }, 60);
+  }, [runSync]);
+
+  const reconcileActiveQueries = useCallback(() => {
+    scheduleGroupsListReconciliation(queryClient);
+    for (const query of queryClient
+      .getQueryCache()
+      .findAll({ queryKey: ["groups", "detail"], type: "active" })) {
+      const groupId = query.queryKey[2];
+      if (typeof groupId === "string")
+        scheduleGroupReconciliation(queryClient, groupId);
+    }
+  }, [queryClient]);
 
   useEffect(() => {
     void refreshStatus();
     return NetInfo.addEventListener((network) => {
       const connected =
         network.isConnected === true && network.isInternetReachable !== false;
+      const reconnected = connected && !onlineRef.current;
       onlineRef.current = connected;
       setNetworkOnline(connected);
       setIsOnline(connected);
       onlineManager.setOnline(connected);
       if (connected) syncNow();
+      if (reconnected) reconcileActiveQueries();
     });
-  }, [refreshStatus, syncNow]);
+  }, [reconcileActiveQueries, refreshStatus, syncNow]);
 
   useEffect(() => {
     if (!profileId) return;
-    void queryClient.invalidateQueries(
-      { queryKey: groupKeys.root },
-      { cancelRefetch: false },
-    );
     syncNow();
-  }, [profileId, queryClient, syncNow]);
+    return () => {
+      if (syncTimer.current !== null) clearTimeout(syncTimer.current);
+      syncTimer.current = null;
+    };
+  }, [profileId, syncNow]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (state) => {
       const active = state === "active";
       focusManager.setFocused(active);
-      if (active) syncNow();
+      if (active) {
+        syncNow();
+        reconcileActiveQueries();
+      }
     });
     return () => subscription.remove();
-  }, [syncNow]);
+  }, [reconcileActiveQueries, syncNow]);
 
   const value = useMemo<OfflineSyncValue>(
     () => ({ ...status, isOnline, isSyncing, syncNow, refreshStatus }),

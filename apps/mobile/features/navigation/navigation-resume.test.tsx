@@ -14,6 +14,7 @@ const { app, values, getItem, setItem, removeItem, reset, navigation } =
     const reset = vi.fn();
     return {
       app: {
+        cachedGroup: false,
         pathname: "/",
         profileId: "user-1",
         sessionStatus: "ready",
@@ -43,6 +44,11 @@ vi.mock("../auth/session-provider", () => ({
 }));
 vi.mock("../groups/queries", () => ({
   useGroupsQuery: () => app.groups,
+}));
+vi.mock("../../offline/sqlite-shopping-store", () => ({
+  sqliteShoppingStore: {
+    hasCachedGroup: () => Promise.resolve(app.cachedGroup),
+  },
 }));
 vi.mock("../../services/secure-store-adapter", () => ({
   secureStoreAdapter: { getItem, setItem, removeItem },
@@ -92,6 +98,7 @@ describe("navigation resume", () => {
     values.clear();
     Object.assign(app, {
       pathname: "/",
+      cachedGroup: false,
       profileId: "user-1",
       sessionStatus: "ready",
       groups: { data: GROUPS, isLoading: false },
@@ -176,6 +183,14 @@ describe("navigation resume", () => {
     expect(reset).not.toHaveBeenCalled();
 
     app.groups = { data: GROUPS, isLoading: false };
+    await render(<IndexScreen />);
+    expectGroup("group-1");
+  });
+
+  it("restores a cached group without waiting for the remote group list", async () => {
+    await rememberLastScreen("user-1", "/groups/group-1");
+    app.cachedGroup = true;
+    app.groups = { data: undefined, isLoading: true };
     await render(<IndexScreen />);
     expectGroup("group-1");
   });

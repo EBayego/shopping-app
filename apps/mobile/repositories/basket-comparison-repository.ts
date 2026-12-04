@@ -9,7 +9,8 @@ import {
 } from "@shopping-app/domain";
 
 import { getSupabaseClient } from "../services/supabase";
-import { listSupermarketsForShoppingList } from "./supermarket-preferences-repository";
+import { getCachedSupermarketsForShoppingList } from "./cached-supermarket-preferences";
+import { throwIfAborted } from "../lib/abort";
 
 export interface ComparisonInputs {
   retailers: readonly string[];
@@ -19,13 +20,17 @@ export interface ComparisonInputs {
 
 export async function getBasketComparisons(
   shoppingListId: string,
+  signal?: AbortSignal,
 ): Promise<readonly BasketComparison[]> {
+  let request = getSupabaseClient().rpc("get_basket_comparison_inputs", {
+    shopping_list_id: shoppingListId,
+  });
+  if (signal) request = request.abortSignal(signal);
   const [{ data, error }, supermarkets] = await Promise.all([
-    getSupabaseClient().rpc("get_basket_comparison_inputs", {
-      shopping_list_id: shoppingListId,
-    }),
-    listSupermarketsForShoppingList(shoppingListId),
+    request,
+    getCachedSupermarketsForShoppingList(shoppingListId, signal),
   ]);
+  throwIfAborted(signal);
   if (error) throw error;
   const inputs = decodeInputs(data);
   const enabledRetailers = new Set(

@@ -8,6 +8,7 @@ import {
 import { expect, it, vi } from "vitest";
 import { ShoppingItemCard } from "./shopping-item-card";
 import type { ShoppingIntent } from "./types";
+import * as productIcons from "./product-icons";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -63,17 +64,15 @@ it("opens the link picker from the compact product details and keeps quantity co
     },
   };
   let renderer!: ReactTestRenderer;
+  const icon = vi.spyOn(productIcons, "productIcon");
+  const props = { intent, onLink, onQuantity, onDelete, onEdit: vi.fn() };
   await act(() => {
-    renderer = create(
-      <ShoppingItemCard
-        intent={intent}
-        onLink={onLink}
-        onQuantity={onQuantity}
-        onDelete={onDelete}
-        onEdit={vi.fn()}
-      />,
-    );
+    renderer = create(<ShoppingItemCard {...props} />);
   });
+
+  icon.mockClear();
+  await act(() => renderer.update(<ShoppingItemCard {...props} />));
+  expect(icon).not.toHaveBeenCalled();
 
   const details = renderer.root.findByProps({
     accessibilityHint: "Abre Enlazar producto",
@@ -112,6 +111,7 @@ it("opens the link picker from the compact product details and keeps quantity co
   await act(() => press(linkButton));
   expect(onLink).toHaveBeenCalledTimes(2);
   await act(() => renderer.unmount());
+  icon.mockRestore();
 });
 
 function textOf(node: ReactTestInstance): string {

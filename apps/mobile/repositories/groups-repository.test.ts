@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createClient } from "@supabase/supabase-js";
+import type { Database } from "@shopping-app/database";
 
 import { getSupabaseClient } from "../services/supabase";
 import {
@@ -6,6 +8,7 @@ import {
   createGroup,
   editShoppingIntent,
   generateGroupInvite,
+  getGroupDetail,
   joinGroup,
   shoppingSyncBackend,
 } from "./groups-repository";
@@ -20,6 +23,75 @@ function useClient(client: unknown): void {
 
 describe("groups repository RPCs", () => {
   beforeEach(() => vi.clearAllMocks());
+
+  it("loads a group's lists, articles and member names in one relational request", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          id: "group",
+          name: "Casa",
+          created_by: "user",
+          created_at: "2026-01-01",
+          updated_at: "2026-01-01",
+          lists: [
+            {
+              id: "new",
+              created_at: "2026-02-01",
+              intents: [{ id: "second", created_at: "2026-02-01" }],
+            },
+            {
+              id: "old",
+              created_at: "2026-01-01",
+              intents: [{ id: "first", created_at: "2026-01-01" }],
+            },
+          ],
+          members: [
+            {
+              profile_id: "user",
+              created_at: "2026-01-01",
+              profile: { id: "user", display_name: "Edu" },
+            },
+          ],
+        }),
+        { headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    const client = createClient<Database>(
+      "https://example.test",
+      "public-key",
+      {
+        auth: {
+          persistSession: false,
+          autoRefreshToken: false,
+          detectSessionInUrl: false,
+        },
+        global: { fetch },
+      },
+    );
+    useClient(client);
+    const detail = await getGroupDetail("group");
+    expect(fetch).toHaveBeenCalledOnce();
+    const input = fetch.mock.calls[0]![0];
+    const url = new URL(
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url,
+    );
+    expect(url.pathname).toBe("/rest/v1/groups");
+    expect(url.searchParams.get("select")).toContain(
+      "profiles!group_members_profile_id_fkey",
+    );
+    expect(detail.group).not.toHaveProperty("lists");
+    expect(detail.lists.map((list) => list.id)).toEqual(["old", "new"]);
+    expect(detail.intents.map((intent) => intent.id)).toEqual([
+      "first",
+      "second",
+    ]);
+    expect(detail.members[0]?.displayName).toBe("Edu");
+    expect(detail.lists[0]).not.toHaveProperty("intents");
+  });
 
   it("crea grupo y lista inicial mediante la RPC existente", async () => {
     const rpc = vi.fn().mockResolvedValue({

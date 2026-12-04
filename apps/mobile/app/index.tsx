@@ -6,6 +6,7 @@ import { ScreenState } from "../components/screen-state";
 import { useSession } from "../features/auth/session-provider";
 import { useGroupsQuery } from "../features/groups/queries";
 import { readLastGroup } from "../features/navigation/last-screen-storage";
+import { sqliteShoppingStore } from "../offline/sqlite-shopping-store";
 
 type StartupRoutes = {
   "groups/index": undefined;
@@ -20,6 +21,7 @@ export default function IndexScreen() {
   const [savedScreen, setSavedScreen] = useState<{
     profileId: string;
     groupId: string | null;
+    cached: boolean;
   } | null>(null);
 
   useEffect(() => {
@@ -27,8 +29,13 @@ export default function IndexScreen() {
     let active = true;
     void readLastGroup(profileId)
       .catch(() => null)
-      .then((groupId) => {
-        if (active) setSavedScreen({ profileId, groupId });
+      .then(async (groupId) => {
+        const cached =
+          groupId !== null &&
+          (await sqliteShoppingStore
+            .hasCachedGroup(groupId, profileId)
+            .catch(() => false));
+        if (active) setSavedScreen({ profileId, groupId, cached });
       });
     return () => {
       active = false;
@@ -37,13 +44,14 @@ export default function IndexScreen() {
 
   useEffect(() => {
     if (!profileId || savedScreen?.profileId !== profileId) return;
-    if (savedScreen.groupId !== null && groups.isLoading) return;
+    if (savedScreen.groupId !== null && !savedScreen.cached && groups.isLoading)
+      return;
 
-    const groupId = groups.data?.some(
-      (group) => group.id === savedScreen.groupId,
-    )
-      ? savedScreen.groupId
-      : null;
+    const groupId =
+      savedScreen.cached ||
+      groups.data?.some((group) => group.id === savedScreen.groupId)
+        ? savedScreen.groupId
+        : null;
     // Keep the home screen behind a restored group so Back always returns home.
     navigation.reset(
       groupId

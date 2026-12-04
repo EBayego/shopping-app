@@ -1,25 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import {
-  listSupermarketsForShoppingList,
-  setSupermarketEnabledForShoppingList,
-} from "../../repositories/supermarket-preferences-repository";
+import { setSupermarketEnabledForShoppingList } from "../../repositories/supermarket-preferences-repository";
+import { supermarketQueryOptions } from "../../repositories/cached-supermarket-preferences";
+import { supermarketKeys } from "./query-keys";
 
-export const supermarketKeys = {
-  root: ["supermarkets"] as const,
-  list: (shoppingListId: string) =>
-    ["supermarkets", "list", shoppingListId] as const,
-};
+export { supermarketKeys } from "./query-keys";
 
 export function useSupermarketsQuery(shoppingListId: string | null) {
   return useQuery({
-    queryKey: supermarketKeys.list(shoppingListId ?? "missing"),
-    queryFn: () => {
-      if (shoppingListId === null) {
-        throw new Error("A shopping list is required to load supermarkets");
-      }
-      return listSupermarketsForShoppingList(shoppingListId);
-    },
+    ...supermarketQueryOptions(shoppingListId ?? "missing"),
     enabled: shoppingListId !== null,
   });
 }
@@ -47,11 +36,13 @@ export function useSetSupermarketEnabledMutation(
     },
     onSuccess: async () => {
       if (shoppingListId === null) return;
+      await queryClient.invalidateQueries({
+        queryKey: supermarketKeys.list(shoppingListId),
+      });
       await Promise.all([
         queryClient.invalidateQueries({
-          queryKey: supermarketKeys.list(shoppingListId),
+          queryKey: ["product-search", shoppingListId],
         }),
-        queryClient.invalidateQueries({ queryKey: ["product-search"] }),
         queryClient.invalidateQueries({
           queryKey: ["basket-comparison", shoppingListId],
         }),

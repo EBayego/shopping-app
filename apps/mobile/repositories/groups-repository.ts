@@ -12,11 +12,15 @@ import type {
 } from "../features/groups/types";
 import type { ShoppingOperation, ShoppingSyncBackend } from "../offline/types";
 
-export async function listGroups(): Promise<readonly GroupSummary[]> {
-  const { data, error } = await getSupabaseClient()
+export async function listGroups(
+  signal?: AbortSignal,
+): Promise<readonly GroupSummary[]> {
+  let request = getSupabaseClient()
     .from("groups")
     .select("id,name,created_at")
     .order("created_at", { ascending: false });
+  if (signal) request = request.abortSignal(signal);
+  const { data, error } = await request;
   if (error) throw error;
   return data.map((group) => ({
     id: group.id,
@@ -25,55 +29,42 @@ export async function listGroups(): Promise<readonly GroupSummary[]> {
   }));
 }
 
-export async function getGroupDetail(groupId: string): Promise<GroupDetail> {
-  const supabase = getSupabaseClient();
-  const [groupResult, listsResult, membersResult] = await Promise.all([
-    supabase.from("groups").select("*").eq("id", groupId).single(),
-    supabase
-      .from("shopping_lists")
-      .select("*")
-      .eq("group_id", groupId)
-      .order("created_at"),
-    supabase
-      .from("group_members")
-      .select("*")
-      .eq("group_id", groupId)
-      .order("created_at"),
-  ]);
-  if (groupResult.error) throw groupResult.error;
-  if (listsResult.error) throw listsResult.error;
-  if (membersResult.error) throw membersResult.error;
-
-  const listIds = listsResult.data.map((list) => list.id);
-  let intents: readonly ShoppingIntent[] = [];
-  if (listIds.length > 0) {
-    const intentsResult = await supabase
-      .from("shopping_intents")
-      .select("*")
-      .in("shopping_list_id", listIds)
-      .order("created_at");
-    if (intentsResult.error) throw intentsResult.error;
-    intents = intentsResult.data;
-  }
-
-  const profileIds = membersResult.data.map((member) => member.profile_id);
-  const profilesResult = await supabase
-    .from("profiles")
-    .select("id,display_name")
-    .in("id", profileIds);
-  if (profilesResult.error) throw profilesResult.error;
-  const profileNames = new Map(
-    profilesResult.data.map((profile) => [profile.id, profile.display_name]),
-  );
-
+export async function getGroupDetail(
+  groupId: string,
+  signal?: AbortSignal,
+): Promise<GroupDetail> {
+  // These relationships are existing foreign keys. PostgREST applies RLS to
+  // every embedded table, and returns a consistent snapshot in one request.
+  let request = getSupabaseClient()
+    .from("groups")
+    .select(
+      "*,lists:shopping_lists(*,intents:shopping_intents(*)),members:group_members!group_members_group_id_fkey(*,profile:profiles!group_members_profile_id_fkey(id,display_name))",
+    )
+    .eq("id", groupId);
+  if (signal) request = request.abortSignal(signal);
+  const { data, error } = await request.single();
+  if (error) throw error;
+  const { lists, members, ...group } = data;
+  const byCreatedAt = (
+    left: { created_at: string },
+    right: { created_at: string },
+  ) => left.created_at.localeCompare(right.created_at);
   return {
-    group: groupResult.data,
-    lists: listsResult.data,
-    intents,
-    members: membersResult.data.map((member) => ({
-      ...member,
-      displayName: profileNames.get(member.profile_id) ?? null,
-    })),
+    group,
+    lists: lists
+      .map((nested) => {
+        const { intents, ...list } = nested;
+        void intents;
+        return list;
+      })
+      .sort(byCreatedAt),
+    intents: lists.flatMap((list) => list.intents).sort(byCreatedAt),
+    members: members
+      .map(({ profile, ...member }) => ({
+        ...member,
+        displayName: profile?.display_name ?? null,
+      }))
+      .sort(byCreatedAt),
   };
 }
 

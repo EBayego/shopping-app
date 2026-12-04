@@ -1,6 +1,10 @@
-import type { BasketComparisonLine } from "@shopping-app/domain";
+import type {
+  BasketComparison,
+  BasketComparisonLine,
+} from "@shopping-app/domain";
+import { memo, useMemo } from "react";
 import { useLocalSearchParams } from "expo-router";
-import { StyleSheet, Text, View } from "react-native";
+import { SectionList, StyleSheet, Text, View } from "react-native";
 
 import { Screen } from "../../components/screen";
 import { ScreenState } from "../../components/screen-state";
@@ -14,6 +18,11 @@ const euro = new Intl.NumberFormat("es-ES", {
   currency: "EUR",
 });
 
+interface BasketSection {
+  basket: BasketComparison;
+  best: boolean;
+}
+
 export default function BasketComparisonScreen() {
   const styles = useThemedStyles(createStyles);
   const params = useLocalSearchParams<{ listId: string | string[] }>();
@@ -21,6 +30,16 @@ export default function BasketComparisonScreen() {
     ? (params.listId[0] ?? "")
     : (params.listId ?? "");
   const comparison = useBasketComparisonQuery(listId);
+  const sections = useMemo(
+    () =>
+      (comparison.data ?? []).map((basket, index) => ({
+        key: basket.retailer,
+        basket,
+        best: index === 0,
+        data: basket.lines,
+      })),
+    [comparison.data],
+  );
 
   if (comparison.isLoading) {
     return (
@@ -41,58 +60,78 @@ export default function BasketComparisonScreen() {
     );
   }
   return (
-    <Screen>
-      <View style={styles.intro}>
-        <Text style={styles.title}>Cesta completa por supermercado</Text>
-        <Text style={styles.muted}>
-          Orden: mayor cobertura, menos precios obsoletos y, después, menor
-          importe. No mezclamos tiendas.
-        </Text>
-      </View>
-      {(comparison.data ?? []).map((basket, index) => (
-        <View
-          key={basket.retailer}
-          style={[styles.card, index === 0 && styles.bestCard]}
-        >
-          <View style={styles.cardHeader}>
-            <View>
-              <Text style={styles.retailer}>{basket.retailer}</Text>
-              <Text style={styles.coverage}>
-                {basket.matchedItems}/{basket.totalItems} encontrados ·{" "}
-                {basket.coveragePercentage}%
-              </Text>
-            </View>
-            <View style={styles.totalBox}>
-              <Text style={styles.total}>
-                {basket.estimatedTotalIsApproximate ? "≈ " : ""}
-                {euro.format(basket.estimatedTotal)}
-              </Text>
-              {basket.estimatedTotalIsApproximate ? (
-                <Text style={styles.subtotal}>estimado por peso variable</Text>
-              ) : null}
-              {basket.matchedItems < basket.totalItems ? (
-                <Text style={styles.subtotal}>subtotal disponible</Text>
-              ) : null}
-            </View>
-          </View>
-          {basket.staleItems > 0 ? (
-            <Text style={styles.warning}>
-              ⚠ {basket.staleItems}{" "}
-              {basket.staleItems === 1
-                ? "precio desactualizado"
-                : "precios desactualizados"}
+    <Screen scroll={false}>
+      <SectionList<BasketComparisonLine, BasketSection>
+        sections={sections}
+        stickySectionHeadersEnabled={false}
+        keyExtractor={(line) => line.intentId}
+        initialNumToRender={12}
+        ListHeaderComponent={
+          <View style={styles.intro}>
+            <Text style={styles.title}>Cesta completa por supermercado</Text>
+            <Text style={styles.muted}>
+              Orden: mayor cobertura, menos precios obsoletos y, después, menor
+              importe. No mezclamos tiendas.
             </Text>
-          ) : null}
-          {basket.lines.map((line) => (
-            <ComparisonLine key={line.intentId} line={line} />
-          ))}
-        </View>
-      ))}
+          </View>
+        }
+        renderSectionHeader={({ section: { basket, best } }) => (
+          <View
+            style={[styles.card, styles.sectionHeader, best && styles.bestCard]}
+          >
+            <View style={styles.cardHeader}>
+              <View>
+                <Text style={styles.retailer}>{basket.retailer}</Text>
+                <Text style={styles.coverage}>
+                  {basket.matchedItems}/{basket.totalItems} encontrados ·{" "}
+                  {basket.coveragePercentage}%
+                </Text>
+              </View>
+              <View style={styles.totalBox}>
+                <Text style={styles.total}>
+                  {basket.estimatedTotalIsApproximate ? "≈ " : ""}
+                  {euro.format(basket.estimatedTotal)}
+                </Text>
+                {basket.estimatedTotalIsApproximate ? (
+                  <Text style={styles.subtotal}>
+                    estimado por peso variable
+                  </Text>
+                ) : null}
+                {basket.matchedItems < basket.totalItems ? (
+                  <Text style={styles.subtotal}>subtotal disponible</Text>
+                ) : null}
+              </View>
+            </View>
+            {basket.staleItems > 0 ? (
+              <Text style={styles.warning}>
+                ⚠ {basket.staleItems}{" "}
+                {basket.staleItems === 1
+                  ? "precio desactualizado"
+                  : "precios desactualizados"}
+              </Text>
+            ) : null}
+          </View>
+        )}
+        renderItem={({ item, section }) => (
+          <View style={[styles.sectionLine, section.best && styles.bestCard]}>
+            <ComparisonLine line={item} />
+          </View>
+        )}
+        renderSectionFooter={({ section }) => (
+          <View
+            style={[styles.sectionFooter, section.best && styles.bestCard]}
+          />
+        )}
+      />
     </Screen>
   );
 }
 
-function ComparisonLine({ line }: { line: BasketComparisonLine }) {
+const ComparisonLine = memo(function ComparisonLine({
+  line,
+}: {
+  line: BasketComparisonLine;
+}) {
   const styles = useThemedStyles(createStyles);
   if (line.status !== "MATCHED") {
     const reason =
@@ -137,7 +176,7 @@ function ComparisonLine({ line }: { line: BasketComparisonLine }) {
       </Text>
     </View>
   );
-}
+});
 
 const createStyles = (colors: ThemeColors) =>
   StyleSheet.create({
@@ -153,6 +192,30 @@ const createStyles = (colors: ThemeColors) =>
       padding: spacing.md,
     },
     bestCard: { borderColor: colors.primary, borderWidth: 2 },
+    sectionHeader: {
+      borderBottomWidth: 0,
+      borderBottomLeftRadius: 0,
+      borderBottomRightRadius: 0,
+      marginTop: spacing.md,
+    },
+    sectionLine: {
+      backgroundColor: colors.surface,
+      borderColor: colors.border,
+      borderWidth: 1,
+      borderTopWidth: 0,
+      borderBottomWidth: 0,
+      paddingHorizontal: spacing.md,
+      paddingBottom: spacing.sm,
+    },
+    sectionFooter: {
+      backgroundColor: colors.surface,
+      borderColor: colors.border,
+      borderWidth: 1,
+      borderTopWidth: 0,
+      borderBottomLeftRadius: 16,
+      borderBottomRightRadius: 16,
+      height: spacing.sm,
+    },
     cardHeader: {
       alignItems: "flex-start",
       flexDirection: "row",

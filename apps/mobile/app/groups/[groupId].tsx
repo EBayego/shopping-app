@@ -1,5 +1,5 @@
 import { QuickAddPanel } from "../../features/groups/quick-add-panel";
-import { ShoppingItemCard } from "../../features/groups/shopping-item-card";
+import { ShoppingIntentCell } from "../../features/groups/shopping-intent-cell";
 import { ProductLinkModal } from "../../features/groups/product-link-modal";
 import { readProductLink } from "../../features/groups/product-links";
 import { newestIntentsFirst } from "../../features/groups/intent-ordering";
@@ -11,7 +11,7 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { useQueryClient } from "@tanstack/react-query";
 import type { ShoppingIntentDraft } from "@shopping-app/voice-parser";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
   FlatList,
   Modal,
@@ -179,6 +179,25 @@ export default function GroupDetailScreen() {
       result.push(activeIntents.slice(index, index + columns));
     return result;
   }, [activeIntents, columns]);
+  const mutateQuantity = changeQuantity.mutate;
+  const mutateDelete = deleteIntent.mutate;
+  const onQuantity = useCallback(
+    (intentId: string, direction: "increment" | "decrement") => {
+      mutateQuantity({ intentId, direction, operationId: createOperationId() });
+    },
+    [mutateQuantity],
+  );
+  const onDelete = useCallback(
+    (intentId: string) => {
+      mutateDelete({ intentId, operationId: createOperationId() });
+    },
+    [mutateDelete],
+  );
+  const onEdit = useCallback((intent: ShoppingIntent) => {
+    setEditingIntentId(intent.id);
+    setEditingValues(intentToFieldValues(intent));
+    setEditingError(null);
+  }, []);
   if (detail.isLoading) {
     return (
       <Screen scroll={false}>
@@ -499,31 +518,16 @@ export default function GroupDetailScreen() {
                   (item) => item.retailerId === productLink.retailerId,
                 )?.enabled !== false;
               return (
-                <View key={intent.id} style={styles.cardCell}>
-                  <ShoppingItemCard
-                    intent={intent}
-                    retailerEnabled={enabled}
-                    onQuantity={(direction) =>
-                      changeQuantity.mutate({
-                        intentId: intent.id,
-                        direction,
-                        operationId: createOperationId(),
-                      })
-                    }
-                    onDelete={() =>
-                      deleteIntent.mutate({
-                        intentId: intent.id,
-                        operationId: createOperationId(),
-                      })
-                    }
-                    onLink={() => setLinkingIntentId(intent.id)}
-                    onEdit={() => {
-                      setEditingIntentId(intent.id);
-                      setEditingValues(intentToFieldValues(intent));
-                      setEditingError(null);
-                    }}
-                  />
-                </View>
+                <ShoppingIntentCell
+                  key={intent.id}
+                  style={styles.cardCell}
+                  intent={intent}
+                  retailerEnabled={enabled}
+                  onQuantity={onQuantity}
+                  onDelete={onDelete}
+                  onLink={setLinkingIntentId}
+                  onEdit={onEdit}
+                />
               );
             })}
             {Array.from({ length: columns - row.length }, (_, index) => (

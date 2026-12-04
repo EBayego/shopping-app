@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GroupDetail, ShoppingIntent } from "../features/groups/types";
 import { SQLiteShoppingStore } from "./sqlite-shopping-store";
 import type { ShoppingOperation } from "./types";
+import { applyOperationLocally } from "./operations";
 
 const state = vi.hoisted(() => ({ database: null as DatabaseSync | null }));
 
@@ -207,5 +208,169 @@ describe("persistent frequent products", () => {
     expect(
       (await upgraded.getGroupDetail("group"))?.frequentProducts,
     ).toHaveLength(1);
+  });
+
+  it("updates one intent without rewriting other articles, lists or members", async () => {
+    const store = new SQLiteShoppingStore();
+    await store.replaceWithServerSnapshot(
+      detail([intent("first"), intent("second")]),
+    );
+    state.database!.exec(`
+      create table writes (entity text);
+      create trigger intent_update after update on cached_shopping_intents begin insert into writes values ('intent'); end;
+      create trigger intent_delete after delete on cached_shopping_intents begin insert into writes values ('delete'); end;
+      create trigger list_delete after delete on cached_lists begin insert into writes values ('list'); end;
+      create trigger member_delete after delete on cached_group_members begin insert into writes values ('member'); end;
+    `);
+    await store.enqueue({
+      kind: "change_quantity",
+      intentId: "first",
+      direction: "increment",
+      operationId: "quantity",
+      groupId: "group",
+      createdAt: NOW,
+    });
+    expect(state.database!.prepare("select entity from writes").all()).toEqual([
+      { entity: "intent" },
+    ]);
+    const cached = await store.getGroupDetail("group");
+    expect(cached?.intents.map((item) => item.requested_quantity)).toEqual([
+      2, 1,
+    ]);
+    expect((await store.getSyncStatus()).pendingCount).toBe(1);
+  });
+
+  it("keeps every operation projection consistent with domain replay", async () => {
+    const store = new SQLiteShoppingStore();
+    const fixture = detail([intent("first"), intent("second")]);
+    await store.replaceWithServerSnapshot(fixture);
+    const operations: ShoppingOperation[] = [
+      {
+        kind: "add_intent",
+        localIntent: intent("local:new"),
+        shoppingListId: "list",
+        operationId: "add",
+        groupId: "group",
+        createdAt: NOW,
+      },
+      {
+        kind: "edit_intent",
+        intentId: "first",
+        input: {
+          rawText: "arroz",
+          normalizedName: "arroz",
+          requestedQuantity: 3,
+          requestedUnit: "kg",
+          packageCount: null,
+          packageSize: null,
+          packageUnit: null,
+          totalAmount: 3,
+          variant: null,
+          brandPreference: null,
+        },
+        operationId: "edit",
+        groupId: "group",
+        createdAt: NOW,
+      },
+      {
+        kind: "set_checked",
+        intentId: "second",
+        checked: true,
+        operationId: "check",
+        groupId: "group",
+        createdAt: NOW,
+      },
+      {
+        kind: "update_postal_code",
+        shoppingListId: "list",
+        postalCode: "50009",
+        operationId: "postal",
+        groupId: "group",
+        createdAt: NOW,
+      },
+      {
+        kind: "delete_intent",
+        intentId: "second",
+        operationId: "remove",
+        groupId: "group",
+        createdAt: NOW,
+      },
+      {
+        kind: "delete_list",
+        shoppingListId: "list",
+        operationId: "remove-list",
+        groupId: "group",
+        createdAt: NOW,
+      },
+    ];
+    let expected = fixture;
+    for (const operation of operations) {
+      expected = applyOperationLocally(expected, operation);
+      await store.enqueue(operation);
+      expect(await store.getGroupDetail("group")).toMatchObject({
+        lists: expected.lists,
+        intents: expected.intents,
+      });
+    }
+    expect((await store.getSyncStatus()).pendingCount).toBe(operations.length);
+  });
+
+  it("scopes startup reads and group summaries to their account and removes revoked groups", async () => {
+    const store = new SQLiteShoppingStore();
+    await store.replaceWithServerSnapshot({
+      ...detail([intent("first")]),
+      members: [
+        {
+          group_id: "group",
+          profile_id: "user",
+          role: "owner",
+          added_by: null,
+          created_at: NOW,
+          displayName: null,
+        },
+      ],
+    });
+    expect(await store.hasCachedGroup("group", "user")).toBe(true);
+    expect(await store.getGroupDetail("group", "other-user")).toBeNull();
+    expect(await store.listCachedGroups("other-user")).toEqual([]);
+    await store.replaceGroupSummaries("user", [
+      { id: "group", name: "Casa", createdAt: NOW },
+    ]);
+    expect(await store.listCachedGroups("user")).toHaveLength(1);
+    await store.replaceGroupSummaries("user", []);
+    expect(await store.listCachedGroups("user")).toEqual([]);
+    expect(await store.getGroupDetail("group")).toBeNull();
+  });
+
+  it("does not persist a cancelled snapshot", async () => {
+    const store = new SQLiteShoppingStore();
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      store.replaceWithServerSnapshot(
+        detail([intent("first")]),
+        controller.signal,
+      ),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(await store.getGroupDetail("group")).toBeNull();
+  });
+
+  it("replays edits over a snapshot requested before those edits were made", async () => {
+    const store = new SQLiteShoppingStore();
+    const snapshot = detail([intent("first")]);
+    await store.replaceWithServerSnapshot(snapshot);
+    await store.enqueue({
+      kind: "change_quantity",
+      intentId: "first",
+      direction: "increment",
+      operationId: "during-fetch",
+      groupId: "group",
+      createdAt: NOW,
+    });
+    await store.replaceWithServerSnapshot(snapshot);
+    expect(
+      (await store.getGroupDetail("group"))?.intents[0]?.requested_quantity,
+    ).toBe(2);
+    expect((await store.getSyncStatus()).pendingCount).toBe(1);
   });
 });

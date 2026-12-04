@@ -29,6 +29,7 @@ const SessionContext = createContext<SessionContextValue | null>(null);
 
 export function SessionProvider({ children }: PropsWithChildren) {
   const restoreInFlight = useRef<Promise<void> | null>(null);
+  const activeProfileId = useRef<string | null>(null);
   const [state, setState] = useState<SessionState>({
     status: "loading",
     session: null,
@@ -41,6 +42,12 @@ export function SessionProvider({ children }: PropsWithChildren) {
       setState({ status: "loading", session: null, error: null });
       try {
         const { session } = await restoreOrCreateAnonymousSession();
+        if (
+          activeProfileId.current &&
+          activeProfileId.current !== session.user.id
+        )
+          queryClient.clear();
+        activeProfileId.current = session.user.id;
         setState({ status: "ready", session, error: null });
       } catch (error) {
         setState({
@@ -74,8 +81,15 @@ export function SessionProvider({ children }: PropsWithChildren) {
 
     const { data } = supabase.auth.onAuthStateChange((_event, session) => {
       if (session) {
+        if (
+          activeProfileId.current &&
+          activeProfileId.current !== session.user.id
+        )
+          queryClient.clear();
+        activeProfileId.current = session.user.id;
         setState({ status: "ready", session, error: null });
       } else {
+        activeProfileId.current = null;
         queryClient.clear();
         void restoreOrCreateSession();
       }

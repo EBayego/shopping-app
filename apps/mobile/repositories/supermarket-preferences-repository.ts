@@ -3,18 +3,25 @@ import { getSupabaseClient } from "../services/supabase";
 
 export async function listSupermarketsForShoppingList(
   shoppingListId: string,
+  signal?: AbortSignal,
 ): Promise<readonly SupermarketPreference[]> {
   const client = getSupabaseClient();
+  let retailersRequest = client
+    .from("retailers")
+    .select("id,code,name")
+    .eq("active", true)
+    .order("name");
+  let preferencesRequest = client
+    .from("shopping_list_retailer_preferences")
+    .select("retailer_id,enabled")
+    .eq("shopping_list_id", shoppingListId);
+  if (signal) {
+    retailersRequest = retailersRequest.abortSignal(signal);
+    preferencesRequest = preferencesRequest.abortSignal(signal);
+  }
   const [retailersResult, preferencesResult] = await Promise.all([
-    client
-      .from("retailers")
-      .select("id,code,name")
-      .eq("active", true)
-      .order("name"),
-    client
-      .from("shopping_list_retailer_preferences")
-      .select("retailer_id,enabled")
-      .eq("shopping_list_id", shoppingListId),
+    retailersRequest,
+    preferencesRequest,
   ]);
   if (retailersResult.error) throw retailersResult.error;
   if (preferencesResult.error) throw preferencesResult.error;

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getSupabaseClient } from "../services/supabase";
 import { searchProductsForList } from "./product-search-repository";
 import { listSupermarketsForShoppingList } from "./supermarket-preferences-repository";
+import { queryClient } from "../lib/query-client";
 
 vi.mock("../services/supabase", () => ({ getSupabaseClient: vi.fn() }));
 vi.mock("./supermarket-preferences-repository", () => ({
@@ -12,6 +13,7 @@ vi.mock("./supermarket-preferences-repository", () => ({
 describe("product search repository", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    queryClient.clear();
     vi.mocked(listSupermarketsForShoppingList).mockResolvedValue([
       {
         retailerId: "retailer-1",

@@ -2,21 +2,26 @@ import type { Json } from "@shopping-app/database";
 
 import type { ProductSearchResult } from "../features/search/types";
 import { getSupabaseClient } from "../services/supabase";
-import { listSupermarketsForShoppingList } from "./supermarket-preferences-repository";
+import { getCachedSupermarketsForShoppingList } from "./cached-supermarket-preferences";
+import { throwIfAborted } from "../lib/abort";
 
 export async function searchProductsForList(
   shoppingListId: string,
   query: string,
   limit = 20,
+  signal?: AbortSignal,
 ): Promise<readonly ProductSearchResult[]> {
+  let request = getSupabaseClient().rpc("search_products_for_list", {
+    shopping_list_id: shoppingListId,
+    query: query.trim(),
+    result_limit: limit,
+  });
+  if (signal) request = request.abortSignal(signal);
   const [{ data, error }, supermarkets] = await Promise.all([
-    getSupabaseClient().rpc("search_products_for_list", {
-      shopping_list_id: shoppingListId,
-      query: query.trim(),
-      result_limit: limit,
-    }),
-    listSupermarketsForShoppingList(shoppingListId),
+    request,
+    getCachedSupermarketsForShoppingList(shoppingListId, signal),
   ]);
+  throwIfAborted(signal);
   if (error) throw error;
   const enabledRetailerIds = new Set(
     supermarkets

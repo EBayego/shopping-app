@@ -4,8 +4,7 @@ import { useEffect } from "react";
 import { AppState } from "react-native";
 
 import { getSupabaseClient } from "../../services/supabase";
-import { groupKeys } from "./query-keys";
-import { createRefetchScheduler } from "./reconciliation";
+import { scheduleGroupReconciliation } from "./reconcile-queries";
 
 export function subscribeToGroupBroadcast(
   groupId: string,
@@ -14,24 +13,23 @@ export function subscribeToGroupBroadcast(
   const supabase = getSupabaseClient();
   let disposed = false;
   let channel: ReturnType<typeof supabase.channel> | undefined;
-  const reconcile = createRefetchScheduler(() => {
-    void queryClient.invalidateQueries({
-      queryKey: groupKeys.detailScope(groupId),
-    });
-    void queryClient.invalidateQueries({ queryKey: ["basket-comparison"] });
-    void queryClient.invalidateQueries({ queryKey: ["product-search"] });
-    void queryClient.invalidateQueries({ queryKey: ["supermarkets"] });
-  });
+  const reconcile = () => scheduleGroupReconciliation(queryClient, groupId);
 
-  void supabase.realtime.setAuth().then(() => {
-    if (disposed) return;
-    channel = supabase
-      .channel(`group:${groupId}`, { config: { private: true } })
-      .on("broadcast", { event: "*" }, reconcile)
-      .subscribe((status) => {
-        if (status === REALTIME_SUBSCRIBE_STATES.SUBSCRIBED) reconcile();
-      });
-  });
+  void supabase.realtime
+    .setAuth()
+    .then(() => {
+      if (disposed) return;
+      channel = supabase
+        .channel(`group:${groupId}`, { config: { private: true } })
+        .on("broadcast", { event: "*" }, reconcile)
+        .subscribe((status) => {
+          if (status === REALTIME_SUBSCRIBE_STATES.SUBSCRIBED) reconcile();
+        });
+    })
+    .catch(() => {
+      // Reconcile on the next foreground/reconnect even if channel auth failed.
+      if (!disposed) reconcile();
+    });
 
   const appStateSubscription = AppState.addEventListener("change", (state) => {
     if (state === "active") reconcile();

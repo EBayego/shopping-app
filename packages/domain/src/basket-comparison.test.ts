@@ -39,6 +39,42 @@ const intent = (
 });
 
 describe("compareBaskets", () => {
+  it("keeps offers isolated by retailer and article without changing the inputs", () => {
+    const intents = Object.freeze([intent("milk"), intent("bread")]);
+    const candidates = Object.freeze([
+      Object.freeze(freshOffer("milk", { retailer: "DIA", normalPrice: 2 })),
+      Object.freeze(freshOffer("bread", { retailer: "DIA", normalPrice: 3 })),
+      Object.freeze(
+        freshOffer("milk", { retailer: "MERCADONA", normalPrice: 1 }),
+      ),
+      Object.freeze(
+        freshOffer("unrequested", { retailer: "MERCADONA", normalPrice: 0.01 }),
+      ),
+    ]);
+    const result = compareBaskets(intents, candidates, [
+      "DIA",
+      "MERCADONA",
+      "DIA",
+      "EROSKI",
+    ]);
+    expect(result).toHaveLength(3);
+    expect(result.find((basket) => basket.retailer === "DIA")).toMatchObject({
+      estimatedTotal: 5,
+      matchedItems: 2,
+    });
+    expect(
+      result.find((basket) => basket.retailer === "MERCADONA"),
+    ).toMatchObject({ estimatedTotal: 1, matchedItems: 1 });
+    expect(result.find((basket) => basket.retailer === "EROSKI")).toMatchObject(
+      { estimatedTotal: 0, matchedItems: 0 },
+    );
+    expect(candidates.map((candidate) => candidate.intentId)).toEqual([
+      "milk",
+      "bread",
+      "milk",
+      "unrequested",
+    ]);
+  });
   it("respeta todos los atributos de voz aunque el catálogo los ordene de otra forma", () => {
     const result = compareBaskets(
       [intent("leche", { variant: "sin lactosa semidesnatada" })],
