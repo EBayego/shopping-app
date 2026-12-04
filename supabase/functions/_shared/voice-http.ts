@@ -2,12 +2,18 @@ export interface VoiceDependencies {
   env: (name: string) => string | undefined;
   fetch: typeof fetch;
   authorize: (request: Request) => Promise<void>;
+  reserveExtraction?: (
+    request: Request,
+    requestId: string,
+    transcript: string,
+  ) => Promise<void>;
 }
 
 export class VoiceHttpError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    readonly code?: string,
   ) {
     super(message);
   }
@@ -40,7 +46,10 @@ export function voiceHandler(
       return jsonResponse(await process(request, apiKey), 200);
     } catch (error) {
       if (error instanceof VoiceHttpError)
-        return jsonResponse({ error: error.message }, error.status);
+        return jsonResponse(
+          { error: error.message, ...(error.code ? { code: error.code } : {}) },
+          error.status,
+        );
       // Never log transcripts, audio, upstream payloads, tokens or keys.
       console.error(
         "Voice AI request failed",
@@ -128,7 +137,7 @@ export async function openAiJson(
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
-function jsonResponse(body: unknown, status: number): Response {
+export function jsonResponse(body: unknown, status: number): Response {
   return Response.json(body, {
     status,
     headers: { ...CORS_HEADERS, "Cache-Control": "no-store" },

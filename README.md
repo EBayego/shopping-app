@@ -4,6 +4,11 @@ Beta end-to-end de una lista de compra compartida: identidad anónima, grupos e
 invitaciones, colaboración Realtime, escritura offline con outbox, catálogo y
 ofertas, entrada por voz y comparación de cesta por retailer.
 
+Las [plantillas de compra](docs/shopping-templates.md) y la interpretación IA
+incluyen [control premium configurable](docs/premium.md), instalado en modo
+gratuito. La guía explica configuración de compras, publicación del interruptor
+de servidor y vuelta al modo gratuito.
+
 ## Arquitectura y monorepo
 
 ```text

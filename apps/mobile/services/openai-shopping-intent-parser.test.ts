@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { openAiShoppingIntentParser } from "./openai-shopping-intent-parser";
 const mocks = vi.hoisted(() => ({ invoke: vi.fn() }));
+vi.mock("../lib/operation-id", () => ({
+  createOperationId: () => "a1290000-0000-4000-8000-000000000001",
+}));
 vi.mock("./supabase", () => ({
   getSupabaseClient: () => ({ functions: { invoke: mocks.invoke } }),
 }));
@@ -40,7 +43,7 @@ describe("OpenAI shopping parser", () => {
     expect(mocks.invoke).toHaveBeenLastCalledWith(
       "extract-shopping-intents",
       expect.objectContaining({
-        body: { transcript },
+        body: { transcript, requestId: "a1290000-0000-4000-8000-000000000001" },
         signal: controller.signal,
         timeout: 60000,
       }),

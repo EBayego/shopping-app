@@ -21,6 +21,9 @@ export function subscribeToGroupBroadcast(
     void queryClient.invalidateQueries({ queryKey: ["basket-comparison"] });
     void queryClient.invalidateQueries({ queryKey: ["product-search"] });
     void queryClient.invalidateQueries({ queryKey: ["supermarkets"] });
+    void queryClient.invalidateQueries({
+      queryKey: ["shopping-templates", groupId],
+    });
   });
 
   void supabase.realtime.setAuth().then(() => {

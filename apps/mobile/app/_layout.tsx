@@ -10,6 +10,7 @@ import { useTheme } from "../features/theme/theme-context";
 import { ThemeProvider } from "../features/theme/theme-provider";
 import { queryClient } from "../lib/query-client";
 import { OfflineSyncProvider } from "../offline/offline-sync-provider";
+import { PremiumProvider } from "../features/premium/premium-provider";
 
 export default function RootLayout() {
   return (
@@ -18,10 +19,12 @@ export default function RootLayout() {
         <ThemeProvider>
           <SessionProvider>
             <OfflineSyncProvider>
-              <SessionGate>
-                <NavigationPersistence />
-                <ThemedStack />
-              </SessionGate>
+              <PremiumProvider>
+                <SessionGate>
+                  <NavigationPersistence />
+                  <ThemedStack />
+                </SessionGate>
+              </PremiumProvider>
             </OfflineSyncProvider>
           </SessionProvider>
         </ThemeProvider>
@@ -64,6 +67,7 @@ function ThemedStack() {
         />
         <Stack.Screen name="auth/callback" options={{ headerShown: false }} />
         <Stack.Screen name="settings" options={{ title: "Ajustes" }} />
+        <Stack.Screen name="premium" options={{ title: "Premium" }} />
       </Stack>
       <StatusBar style={mode === "dark" ? "light" : "dark"} />
     </>

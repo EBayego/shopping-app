@@ -1,6 +1,9 @@
 import { QuickAddPanel } from "../../features/groups/quick-add-panel";
 import { ShoppingItemCard } from "../../features/groups/shopping-item-card";
 import { ProductLinkModal } from "../../features/groups/product-link-modal";
+import { ShoppingTemplatesModal } from "../../features/templates/shopping-templates-modal";
+import { usePremium } from "../../features/premium/premium-context";
+import { PremiumAccessNotice } from "../../features/premium/premium-notice";
 import { readProductLink } from "../../features/groups/product-links";
 import { useSupermarketsQuery } from "../../features/supermarkets/queries";
 import type { AutomaticLinkResult } from "../../repositories/product-link-repository";
@@ -114,6 +117,7 @@ export default function GroupDetailScreen() {
   const router = useRouter();
   const joinOutcome = firstParameter(params.joinOutcome);
   const session = useSession();
+  const { status: premium } = usePremium();
   const queryClient = useQueryClient();
   const sync = useOfflineSync();
   const detail = useGroupDetailQuery(groupId);
@@ -138,6 +142,7 @@ export default function GroupDetailScreen() {
   const columns =
     fontScale > 1.25 ? 1 : Math.max(1, Math.min(5, columnsThatFit));
   const [voiceListId, setVoiceListId] = useState<string | null>(null);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
   const [selectedListId, setSelectedListId] = useState<string | null>(null);
   const [listIdToDelete, setListIdToDelete] = useState<string | null>(null);
   const [inputError, setInputError] = useState<string | null>(null);
@@ -341,10 +346,14 @@ export default function GroupDetailScreen() {
           ))}
         </View>
       ) : null}
+      <AppButton tone="secondary" onPress={() => setTemplatesOpen(true)}>
+        Plantillas de compra
+      </AppButton>
       {activeList ? (
         <>
           <Text style={styles.listTitle}>{activeList.name}</Text>
           <View style={styles.addBox}>
+            {voiceOpen ? <PremiumAccessNotice feature="voice_ai" /> : null}
             {voiceOpen ? (
               <VoiceShoppingPanel
                 adding={addIntent.isPending}
@@ -352,6 +361,9 @@ export default function GroupDetailScreen() {
                 onConfirm={addVoiceDrafts}
                 service={speechRecognitionService}
                 aiParser={openAiShoppingIntentParser}
+                premiumLocked={
+                  premium?.enforcementEnabled === true && !premium.canUseAi
+                }
               />
             ) : (
               <QuickAddPanel
@@ -477,6 +489,16 @@ export default function GroupDetailScreen() {
         }}
       />
       <VoiceDiscoveryModal />
+      {templatesOpen ? (
+        <ShoppingTemplatesModal
+          key={`${groupId}:${activeListId ?? "none"}`}
+          groupId={groupId}
+          listId={activeListId}
+          listName={activeList?.name ?? ""}
+          itemCount={activeIntents.length}
+          onClose={() => setTemplatesOpen(false)}
+        />
+      ) : null}
       <FlatList
         data={rows}
         style={styles.list}
