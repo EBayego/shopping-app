@@ -45,6 +45,17 @@ export function createExtractionHandler(
         400,
         `La transcripción debe tener entre 1 y ${MAX_AI_TRANSCRIPT_LENGTH} caracteres.`,
       );
+    const requestId = input.requestId ?? crypto.randomUUID();
+    if (
+      typeof requestId !== "string" ||
+      !/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(
+        requestId,
+      )
+    )
+      throw new VoiceHttpError(
+        400,
+        "El identificador del dictado no es válido.",
+      );
     const model = deps.env("OPENAI_EXTRACTION_MODEL")?.trim() || "gpt-6-luna";
     const effort = deps.env("OPENAI_EXTRACTION_REASONING")?.trim() || "none";
     if (effort !== "none" && effort !== "low")
@@ -52,6 +63,7 @@ export function createExtractionHandler(
         503,
         "El nivel de razonamiento AI no es compatible.",
       );
+    await deps.reserveExtraction?.(request, requestId, input.transcript);
     const payload = await openAiJson(
       deps,
       "https://api.openai.com/v1/responses",

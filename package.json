@@ -4,6 +4,8 @@
   "private": true,
   "packageManager": "pnpm@11.20.0",
   "scripts": {
+    "premium:configure": "tsx tooling/billing/src/cli.ts configure",
+    "premium:reconcile": "tsx tooling/billing/src/cli.ts reconcile",
     "typecheck": "pnpm --recursive --if-present typecheck",
     "lint": "eslint \"apps/**/*.ts\" \"apps/**/*.tsx\" \"packages/**/*.ts\" \"providers/**/*.ts\" \"tooling/**/*.ts\"",
     "test": "vitest run --passWithNoTests --exclude **/*.live.test.ts",

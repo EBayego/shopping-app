@@ -8,6 +8,8 @@ import { AppInput } from "../components/app-input";
 import { Screen } from "../components/screen";
 import { ScreenState } from "../components/screen-state";
 import { useSession } from "../features/auth/session-provider";
+import { usePremium } from "../features/premium/premium-context";
+import { PremiumSettingsEntry } from "../features/premium/premium-notice";
 import { useGroupsQuery } from "../features/groups/queries";
 import {
   useProfileQuery,
@@ -35,6 +37,7 @@ export default function SettingsScreen() {
     oauthProvider?: SocialIdentityProvider;
   }>();
   const session = useSession();
+  const premium = usePremium();
   const sync = useOfflineSync();
   const { mode, setMode } = useTheme();
   const styles = useThemedStyles(createStyles);
@@ -65,7 +68,10 @@ export default function SettingsScreen() {
     session.status === "ready" && !session.session.user.is_anonymous;
   const hasShoppingData = (groups.data?.length ?? 0) > 0;
   const identityBusy =
-    linkingProvider !== null || signingInProvider !== null || signingOut;
+    linkingProvider !== null ||
+    signingInProvider !== null ||
+    signingOut ||
+    premium.billingBusy;
 
   useEffect(() => {
     setDisplayName(profile.data?.display_name ?? "");
@@ -157,6 +163,7 @@ export default function SettingsScreen() {
 
   return (
     <Screen>
+      <PremiumSettingsEntry />
       <Text style={styles.title}>Tu perfil</Text>
       <Text style={styles.muted}>
         La sesión se guarda de forma segura en este dispositivo.

@@ -55,7 +55,7 @@ jobs:
           deno-version: v2.9.6
 
       - name: Check Edge Function types
-        run: deno check --config supabase/functions/deno.json supabase/functions/extract-shopping-intents/index.ts
+        run: deno check --config supabase/functions/deno.json supabase/functions/extract-shopping-intents/index.ts supabase/functions/billing-webhook/index.ts supabase/functions/billing-reconcile/index.ts
 
       - name: Lint Edge Functions
         run: deno lint --config supabase/functions/deno.json supabase/functions

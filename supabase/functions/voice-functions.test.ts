@@ -108,6 +108,21 @@ describe("OpenAI text extraction HTTP handler", () => {
     expect((await handler(jsonRequest())).status).toBe(429);
     expect(deps.fetch).not.toHaveBeenCalled();
   });
+  it("reserves commercial quota only after validating text and returns structured access errors", async () => {
+    const deps = dependencies(completed());
+    deps.reserveExtraction = vi
+      .fn()
+      .mockRejectedValue(
+        new VoiceHttpError(403, "Premium requerido", "PREMIUM_REQUIRED"),
+      );
+    const handler = createExtractionHandler(deps);
+    expect((await handler(jsonRequest({ transcript: "" }))).status).toBe(400);
+    expect(deps.reserveExtraction).not.toHaveBeenCalled();
+    const response = await handler(jsonRequest());
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ code: "PREMIUM_REQUIRED" });
+    expect(deps.fetch).not.toHaveBeenCalled();
+  });
   it("rejects audio instead of sending it to OpenAI", async () => {
     const deps = dependencies(completed());
     const response = await createExtractionHandler(deps)(

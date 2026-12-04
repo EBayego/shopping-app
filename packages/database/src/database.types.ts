@@ -1061,6 +1061,48 @@ export type Database = {
           },
         ]
       }
+      shopping_templates: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          group_id: string
+          id: string
+          items: Json
+          name: string
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          group_id: string
+          id?: string
+          items: Json
+          name: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          group_id?: string
+          id?: string
+          items?: Json
+          name?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "shopping_templates_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "shopping_templates_group_id_fkey"
+            columns: ["group_id"]
+            isOneToOne: false
+            referencedRelation: "groups"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
     }
     Views: {
       [_ in never]: never
@@ -1310,6 +1352,13 @@ export type Database = {
         Args: { choices: Json; operation_id: string; shopping_list_id: string }
         Returns: Json
       }
+      assert_voice_ai_access: { Args: { actor_id: string }; Returns: undefined }
+      billing_reconciliation_targets: {
+        Args: { billing_environment: string }
+        Returns: {
+          actor_id: string
+        }[]
+      }
       change_retailer_product_concept: {
         Args: {
           target_confidence: string
@@ -1345,6 +1394,10 @@ export type Database = {
           isSetofReturn: true
         }
       }
+      claim_billing_reconciliation: {
+        Args: { actor_id: string }
+        Returns: boolean
+      }
       claim_refresh_request: {
         Args: { claiming_worker_id: string }
         Returns: {
@@ -1371,6 +1424,7 @@ export type Database = {
           isSetofReturn: true
         }
       }
+      cleanup_billing_history: { Args: never; Returns: undefined }
       complete_refresh_request: {
         Args: {
           completion_error?: string
@@ -1445,6 +1499,14 @@ export type Database = {
         }
         Returns: Json
       }
+      enqueue_billing_event: {
+        Args: {
+          actors: string[]
+          billing_environment: string
+          event_id: string
+        }
+        Returns: undefined
+      }
       generate_group_invite: {
         Args: {
           allowed_uses?: number
@@ -1464,6 +1526,8 @@ export type Database = {
           very_stale_after_ms: number
         }[]
       }
+      get_premium_policy: { Args: never; Returns: Json }
+      get_premium_status: { Args: never; Returns: Json }
       get_product_link_inputs: {
         Args: { shopping_list_id: string }
         Returns: Json
@@ -1503,6 +1567,39 @@ export type Database = {
           offer_observed_at: string
           retailer_product_external_id: string
         }[]
+      }
+      manage_shopping_template: {
+        Args: {
+          action: string
+          group_id: string
+          operation_id: string
+          shopping_list_id?: string
+          template_id?: string
+          template_name?: string
+        }
+        Returns: Json
+      }
+      publish_premium_policy: {
+        Args: {
+          billing_environment: string
+          enabled: boolean
+          monthly_limit: number
+        }
+        Returns: Json
+      }
+      record_billing_snapshot: {
+        Args: {
+          active: boolean
+          actor_id: string
+          billing_environment: string
+          period_end?: string
+          period_start?: string
+          product_id?: string
+          snapshot_at: string
+          store?: string
+          valid_until?: string
+        }
+        Returns: undefined
       }
       record_catalog_product_misses: {
         Args: {
@@ -1549,6 +1646,10 @@ export type Database = {
           isOneToOne: false
           isSetofReturn: true
         }
+      }
+      reserve_premium_voice_request: {
+        Args: { actor_id: string; input_hash: string; request_id: string }
+        Returns: undefined
       }
       search_products_for_list: {
         Args: { query: string; result_limit?: number; shopping_list_id: string }

@@ -34,6 +34,7 @@ interface VoiceShoppingPanelProps {
   onConfirm: (drafts: readonly ShoppingIntentDraft[]) => Promise<void>;
   service: SpeechRecognitionService;
   aiParser?: ShoppingIntentParser;
+  premiumLocked?: boolean;
 }
 
 interface EditableDraft extends ShoppingIntentFieldValues {
@@ -51,6 +52,7 @@ export function VoiceShoppingPanel({
   onConfirm,
   service,
   aiParser,
+  premiumLocked = false,
 }: VoiceShoppingPanelProps) {
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
@@ -58,6 +60,9 @@ export function VoiceShoppingPanel({
   const [extracting, setExtracting] = useState(false);
   const [extractionFailed, setExtractionFailed] = useState(false);
   const [aiEnabled, setAiEnabled] = useState(false);
+  useEffect(() => {
+    if (premiumLocked) setAiEnabled(false);
+  }, [premiumLocked]);
   const [showAiTooltip, setShowAiTooltip] = useState(false);
   const [transcript, setTranscript] = useState("");
   const [drafts, setDrafts] = useState<EditableDraft[]>([]);
@@ -303,8 +308,11 @@ export function VoiceShoppingPanel({
             <Switch
               accessibilityLabel="Usar AI para interpretar la transcripción"
               accessibilityRole="switch"
-              accessibilityState={{ checked: aiEnabled, disabled: listening }}
-              disabled={listening}
+              accessibilityState={{
+                checked: aiEnabled,
+                disabled: listening || premiumLocked,
+              }}
+              disabled={listening || premiumLocked}
               onValueChange={setAiEnabled}
               thumbColor="#FFFFFF"
               trackColor={{ false: colors.border, true: colors.primary }}
