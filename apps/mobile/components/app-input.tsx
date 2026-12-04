@@ -4,7 +4,9 @@ import {
   Text,
   TextInput,
   View,
+  type StyleProp,
   type TextInputProps,
+  type ViewStyle,
 } from "react-native";
 
 import { useThemedStyles, useTheme } from "../features/theme/theme-context";
@@ -12,12 +14,14 @@ import { spacing, type ThemeColors } from "../lib/theme";
 
 interface AppInputProps extends TextInputProps {
   label: string;
+  containerStyle?: StyleProp<ViewStyle>;
   error?: string | undefined;
   rightAccessory?: ReactNode;
 }
 
 export function AppInput({
   label,
+  containerStyle,
   error,
   rightAccessory,
   style,
@@ -27,7 +31,7 @@ export function AppInput({
   const styles = useThemedStyles(createStyles);
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, containerStyle]}>
       <Text style={styles.label}>{label}</Text>
       <View style={[styles.inputRow, error ? styles.inputError : undefined]}>
         <TextInput

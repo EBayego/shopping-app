@@ -21,7 +21,10 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import {
+  SafeAreaProvider,
+  useSafeAreaInsets,
+} from "react-native-safe-area-context";
 
 import { AppButton } from "../../components/app-button";
 import { Screen } from "../../components/screen";
@@ -659,43 +662,47 @@ export default function GroupDetailScreen() {
           setEditingValues(null);
         }}
       >
-        <Screen>
-          <Text style={styles.listTitle}>Editar producto</Text>
-          {editingValues && editingIntentId ? (
-            <>
-              <ShoppingIntentFields
-                autoFocus
-                showEmptyOptionalFields
-                values={editingValues}
-                onChange={(patch) =>
-                  setEditingValues((current) =>
-                    current === null ? null : { ...current, ...patch },
-                  )
-                }
-              />
-              {editingError || editIntent.error ? (
-                <Text style={styles.error}>
-                  {editingError ?? getErrorMessage(editIntent.error)}
-                </Text>
-              ) : null}
-              <AppButton
-                loading={editIntent.isPending}
-                onPress={() => submitIntentEdit(editingIntentId)}
-              >
-                Guardar
-              </AppButton>
-            </>
-          ) : null}
-          <AppButton
-            tone="secondary"
-            onPress={() => {
-              setEditingIntentId(null);
-              setEditingValues(null);
-            }}
-          >
-            Cancelar
-          </AppButton>
-        </Screen>
+        <SafeAreaProvider>
+          <Screen safeAreaEdges={["top", "bottom", "left", "right"]}>
+            <Text accessibilityRole="header" style={styles.listTitle}>
+              Editar producto
+            </Text>
+            {editingValues && editingIntentId ? (
+              <>
+                <ShoppingIntentFields
+                  autoFocus
+                  showEmptyOptionalFields
+                  values={editingValues}
+                  onChange={(patch) =>
+                    setEditingValues((current) =>
+                      current === null ? null : { ...current, ...patch },
+                    )
+                  }
+                />
+                {editingError || editIntent.error ? (
+                  <Text style={styles.error}>
+                    {editingError ?? getErrorMessage(editIntent.error)}
+                  </Text>
+                ) : null}
+                <AppButton
+                  loading={editIntent.isPending}
+                  onPress={() => submitIntentEdit(editingIntentId)}
+                >
+                  Guardar
+                </AppButton>
+              </>
+            ) : null}
+            <AppButton
+              tone="secondary"
+              onPress={() => {
+                setEditingIntentId(null);
+                setEditingValues(null);
+              }}
+            >
+              Cancelar
+            </AppButton>
+          </Screen>
+        </SafeAreaProvider>
       </Modal>
     </Screen>
   );

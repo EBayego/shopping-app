@@ -99,20 +99,20 @@ export function ShoppingIntentFields({
       ) : null}
       <View style={styles.fieldRow}>
         <AppInput
+          containerStyle={styles.numberField}
           keyboardType="decimal-pad"
           label="Cantidad"
           onChangeText={(requestedQuantity) => onChange({ requestedQuantity })}
           placeholder="Ej. 2"
-          style={styles.rowInput}
           value={values.requestedQuantity}
         />
         {showEmptyOptionalFields || shouldShowUnit(values.requestedUnit) ? (
           <AppInput
+            containerStyle={styles.unitField}
             autoCapitalize="none"
             label="Unidad"
             onChangeText={(requestedUnit) => onChange({ requestedUnit })}
             placeholder="ud, kg, g, l o ml"
-            style={styles.rowInput}
             value={values.requestedUnit}
           />
         ) : null}
@@ -128,28 +128,28 @@ export function ShoppingIntentFields({
           />
           <View style={styles.fieldRow}>
             <AppInput
+              containerStyle={styles.numberField}
               keyboardType="number-pad"
               label="Envases"
               onChangeText={(packageCount) => onChange({ packageCount })}
               placeholder="Ej. 2"
-              style={styles.rowInput}
               value={values.packageCount}
             />
             <AppInput
+              containerStyle={styles.numberField}
               keyboardType="decimal-pad"
               label="Tamaño"
               onChangeText={(packageSize) => onChange({ packageSize })}
               placeholder="Ej. 500"
-              style={styles.rowInput}
               value={values.packageSize}
             />
             {showEmptyOptionalFields || shouldShowUnit(values.packageUnit) ? (
               <AppInput
+                containerStyle={styles.unitField}
                 autoCapitalize="none"
                 label="Unidad envase"
                 onChangeText={(packageUnit) => onChange({ packageUnit })}
                 placeholder="kg, g, l o ml"
-                style={styles.rowInput}
                 value={values.packageUnit}
               />
             ) : null}
@@ -345,7 +345,8 @@ const createStyles = (colors: ThemeColors) =>
   StyleSheet.create({
     fields: { gap: spacing.sm },
     fieldRow: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
-    rowInput: { minWidth: 112 },
+    numberField: { flexBasis: 112, flexGrow: 1, minWidth: 112 },
+    unitField: { flexBasis: 160, flexGrow: 2, minWidth: 160 },
     packageBox: { gap: spacing.sm },
     label: { color: colors.text, fontWeight: "700" },
   });
