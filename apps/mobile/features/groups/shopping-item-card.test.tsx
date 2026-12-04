@@ -21,6 +21,7 @@ vi.mock("@expo/vector-icons/Ionicons", () => ({ default: "Ionicons" }));
 
 it("opens the link picker from the compact product details and keeps quantity controls independent", async () => {
   const onLink = vi.fn();
+  const onDelete = vi.fn();
   const onQuantity = vi.fn();
   const intent: ShoppingIntent = {
     id: "intent",
@@ -68,7 +69,7 @@ it("opens the link picker from the compact product details and keeps quantity co
         intent={intent}
         onLink={onLink}
         onQuantity={onQuantity}
-        onDelete={vi.fn()}
+        onDelete={onDelete}
         onEdit={vi.fn()}
       />,
     );
@@ -98,6 +99,19 @@ it("opens the link picker from the compact product details and keeps quantity co
   );
   expect(onLink).toHaveBeenCalledOnce();
   expect(onQuantity).toHaveBeenCalledWith("increment");
+  const remove = renderer.root.findByProps({
+    accessibilityLabel: "Eliminar Pasta",
+  });
+  const linkButton = renderer.root.findByProps({
+    accessibilityLabel: "Enlazar Pasta",
+  });
+  expect(remove.parent).not.toBe(linkButton.parent);
+  expect(remove.parent?.children[0]).toMatchObject({ type: "Text" });
+  await act(() => press(remove));
+  expect(onDelete).toHaveBeenCalledOnce();
+  await act(() => press(linkButton));
+  expect(onLink).toHaveBeenCalledTimes(2);
+  await act(() => renderer.unmount());
 });
 
 function textOf(node: ReactTestInstance): string {

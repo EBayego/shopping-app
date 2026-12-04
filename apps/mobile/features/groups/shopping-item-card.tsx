@@ -73,15 +73,15 @@ export function ShoppingItemCard({
     <View style={styles.card}>
       <View style={styles.top}>
         <Text accessible={false} style={styles.illustration}>
-          {productIcon(intent.normalized_name)}
+          {productIcon(`${intent.normalized_name} ${intent.variant ?? ""}`)}
         </Text>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`Enlazar ${display.title}`}
-          onPress={onLink}
+          accessibilityLabel={`Eliminar ${display.title}`}
+          onPress={onDelete}
           style={styles.action}
         >
-          <Ionicons color={colors.primary} name="link-outline" size={20} />
+          <Ionicons color={colors.danger} name="trash-outline" size={20} />
         </Pressable>
       </View>
       {link ? (
@@ -125,11 +125,11 @@ export function ShoppingItemCard({
         </Pressable>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`Eliminar ${display.title}`}
-          onPress={onDelete}
+          accessibilityLabel={`Enlazar ${display.title}`}
+          onPress={onLink}
           style={styles.action}
         >
-          <Ionicons color={colors.danger} name="trash-outline" size={20} />
+          <Ionicons color={colors.primary} name="link-outline" size={20} />
         </Pressable>
       </View>
     </View>

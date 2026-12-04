@@ -1,6 +1,10 @@
 import * as SQLite from "expo-sqlite";
 
 import type { GroupDetail, ShoppingIntent } from "../features/groups/types";
+import {
+  rankFrequentProducts,
+  type ProductAddition,
+} from "../features/groups/frequent-products";
 import { applyOperationLocally, remapIntentId } from "./operations";
 import type {
   LocalShoppingStore,
@@ -40,6 +44,7 @@ export class SQLiteShoppingStore implements LocalShoppingStore {
         );
       }
       await transaction.runAsync("delete from cached_groups");
+      await transaction.runAsync("delete from shopping_product_additions");
       await transaction.runAsync("delete from sync_metadata");
     });
   }
@@ -130,6 +135,16 @@ export class SQLiteShoppingStore implements LocalShoppingStore {
     await this.withExclusiveTransaction(async (transaction) => {
       if (operation.kind === "add_intent" && serverIntent) {
         const localId = operation.localIntent.id;
+        // The server assigns a new id to the same addition. Keep one event.
+        await transaction.runAsync(
+          "update or ignore shopping_product_additions set intent_id = ? where intent_id = ?",
+          serverIntent.id,
+          localId,
+        );
+        await transaction.runAsync(
+          "delete from shopping_product_additions where intent_id = ?",
+          localId,
+        );
         const localRow = await transaction.getFirstAsync<JsonRow>(
           "select data from cached_shopping_intents where id = ?",
           localId,
@@ -264,6 +279,23 @@ async function openDatabase(): Promise<Database> {
       foreign key (shopping_list_id) references cached_lists(id) on delete cascade
     );
     create index if not exists cached_intents_list_idx on cached_shopping_intents(shopping_list_id);
+    create table if not exists shopping_product_additions (
+      intent_id text primary key not null,
+      group_id text not null,
+      data text not null,
+      added_at text not null
+    );
+    create index if not exists shopping_product_additions_group_idx
+      on shopping_product_additions(group_id);
+    insert or ignore into shopping_product_additions (intent_id, group_id, data, added_at)
+      select intent.id, list.group_id,
+        json_object('normalizedName', json_extract(intent.data, '$.normalized_name'),
+          'variant', json_extract(intent.data, '$.variant'),
+          'brandPreference', json_extract(intent.data, '$.brand_preference'),
+          'addedAt', json_extract(intent.data, '$.created_at')),
+        json_extract(intent.data, '$.created_at')
+      from cached_shopping_intents intent
+      join cached_lists list on list.id = intent.shopping_list_id;
     create table if not exists cached_group_members (
       group_id text not null,
       profile_id text not null,
@@ -288,7 +320,7 @@ async function openDatabase(): Promise<Database> {
       key text primary key not null,
       value text not null
     );
-    pragma user_version = 1;
+    pragma user_version = 2;
   `);
   return database;
 }
@@ -321,12 +353,19 @@ async function readGroupDetail(
     );
     intents.push(...rows.map(({ data }) => parseJson<ShoppingIntent>(data)));
   }
+  const additions = await database.getAllAsync<JsonRow>(
+    "select data from shopping_product_additions where group_id = ?",
+    groupId,
+  );
   return {
     group: parseJson<GroupDetail["group"]>(groupRow.data),
     lists: listRows.map(({ data }) =>
       parseJson<GroupDetail["lists"][number]>(data),
     ),
     intents,
+    frequentProducts: rankFrequentProducts(
+      additions.map(({ data }) => parseJson<ProductAddition>(data)),
+    ),
     members: memberRows.map(({ data }) =>
       parseJson<GroupDetail["members"][number]>(data),
     ),
@@ -365,6 +404,23 @@ async function writeGroupDetail(database: Database, detail: GroupDetail) {
     );
   }
   for (const intent of detail.intents) {
+    // History survives removal from the current basket. Re-reading or editing
+    // an existing intent updates its label without counting another addition.
+    const addition: ProductAddition = {
+      normalizedName: intent.normalized_name,
+      variant: intent.variant,
+      brandPreference: intent.brand_preference,
+      addedAt: intent.created_at,
+    };
+    await database.runAsync(
+      `insert into shopping_product_additions (intent_id,group_id,data,added_at)
+       values (?, ?, ?, ?)
+       on conflict(intent_id) do update set data = excluded.data`,
+      intent.id,
+      detail.group.id,
+      JSON.stringify(addition),
+      intent.created_at,
+    );
     await database.runAsync(
       "insert into cached_shopping_intents (id,shopping_list_id,data) values (?, ?, ?)",
       intent.id,

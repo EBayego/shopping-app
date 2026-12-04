@@ -2,6 +2,9 @@ import { QuickAddPanel } from "../../features/groups/quick-add-panel";
 import { ShoppingItemCard } from "../../features/groups/shopping-item-card";
 import { ProductLinkModal } from "../../features/groups/product-link-modal";
 import { readProductLink } from "../../features/groups/product-links";
+import { newestIntentsFirst } from "../../features/groups/intent-ordering";
+import { FrequentProductsPanel } from "../../features/groups/frequent-products-panel";
+import { frequentProductName } from "../../features/groups/frequent-products";
 import { useSupermarketsQuery } from "../../features/supermarkets/queries";
 import type { AutomaticLinkResult } from "../../repositories/product-link-repository";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -159,9 +162,11 @@ export default function GroupDetailScreen() {
   const voiceOpen = activeListId !== null && activeListId === voiceListId;
   const activeIntents = useMemo(
     () =>
-      detail.data?.intents.filter(
-        (intent) => intent.shopping_list_id === activeListId,
-      ) ?? [],
+      newestIntentsFirst(
+        detail.data?.intents.filter(
+          (intent) => intent.shopping_list_id === activeListId,
+        ) ?? [],
+      ),
     [activeListId, detail.data?.intents],
   );
   const canDeleteList = activeIntents.length >= 2;
@@ -530,17 +535,39 @@ export default function GroupDetailScreen() {
           activeList || mutationError ? (
             <View style={styles.listFooter}>
               {activeList ? (
-                <AppButton
-                  accessibilityHint="Disponible cuando la lista tiene al menos dos productos."
-                  disabled={!canDeleteList || deleteList.isPending}
-                  tone="danger"
-                  onPress={() => {
-                    deleteList.reset();
-                    setListIdToDelete(activeList.id);
-                  }}
-                >
-                  Borrar lista
-                </AppButton>
+                <>
+                  <AppButton
+                    accessibilityHint="Disponible cuando la lista tiene al menos dos productos."
+                    disabled={!canDeleteList || deleteList.isPending}
+                    tone="danger"
+                    onPress={() => {
+                      deleteList.reset();
+                      setListIdToDelete(activeList.id);
+                    }}
+                  >
+                    Borrar lista
+                  </AppButton>
+                  <FrequentProductsPanel
+                    key={activeList.id}
+                    products={detail.data.frequentProducts ?? []}
+                    columns={columns}
+                    adding={addIntent.isPending}
+                    onAdd={async (product) => {
+                      await addIntent.mutateAsync({
+                        shoppingListId: activeList.id,
+                        operationId: createOperationId(),
+                        rawText: frequentProductName(product),
+                        normalizedName: product.normalizedName,
+                        ...(product.variant === null
+                          ? {}
+                          : { variant: product.variant }),
+                        ...(product.brandPreference === null
+                          ? {}
+                          : { brandPreference: product.brandPreference }),
+                      });
+                    }}
+                  />
+                </>
               ) : null}
               {mutationError ? (
                 <Text accessibilityRole="alert" style={styles.error}>

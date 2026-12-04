@@ -6,6 +6,21 @@ esquema local separa `cached_groups`, `cached_lists`,
 `sync_metadata`. Las sesiones y sus tokens continúan exclusivamente en
 SecureStore; SQLite no contiene credenciales ni claves.
 
+## Productos frecuentes
+
+`shopping_product_additions` conserva una observación por alta y grupo, incluso
+si después se elimina el producto o su lista. Las lecturas y ediciones no suman
+altas, y la confirmación del servidor sustituye el ID local para evitar contar
+dos veces la misma incorporación. Se aprovechan los productos ya cacheados al
+actualizar la app; no se puede recuperar lo eliminado antes de esta versión.
+
+Se muestran hasta 12 productos añadidos al menos dos veces en los últimos 90
+días, ordenados por frecuencia y después por fecha de la última incorporación.
+Las cantidades no cuentan como nuevas altas. Se conservan variantes y marcas,
+pero no cantidades, envases ni enlaces al volver a añadir un frecuente.
+El historial es local al dispositivo, incorpora las altas que se observan en
+los snapshots del grupo y se borra al cerrar sesión.
+
 ## Escritura y replay
 
 Una edición actualiza la proyección de la lista y añade su `operation_id` a la

@@ -9,4 +9,25 @@ describe("product icons", () => {
   it("uses a neutral fallback without a catalog dependency", () => {
     expect(productIcon("mi producto especial")).toBe("🛒");
   });
+  it.each(["lomo", "Lomos de cerdo", "solomillo", "chuletas", "costillas"])(
+    "recognizes the meat cut %s",
+    (name) => {
+      expect(productIcon(name)).toBe("🥩");
+    },
+  );
+  it.each([
+    "judías verdes",
+    "judia verde",
+    "Judías verdes congeladas",
+    "alubias verdes",
+    "habichuelas verdes",
+  ])("recognizes %s as a vegetable", (name) => {
+    expect(productIcon(name)).toBe("🥬");
+  });
+  it.each(["judías blancas", "alubias rojas", "garbanzos", "lentejas"])(
+    "keeps %s as a legume",
+    (name) => {
+      expect(productIcon(name)).toBe("🫘");
+    },
+  );
 });

@@ -1,5 +1,6 @@
 import type { Database } from "@shopping-app/database";
 import type { ShoppingPackageType } from "@shopping-app/voice-parser";
+import type { FrequentProduct } from "./frequent-products";
 
 export type Group = Database["public"]["Tables"]["groups"]["Row"];
 export type ShoppingList =
@@ -30,6 +31,7 @@ export interface GroupDetail {
   lists: readonly ShoppingList[];
   intents: readonly ShoppingIntent[];
   members: readonly GroupMemberWithProfile[];
+  frequentProducts?: readonly FrequentProduct[];
 }
 
 export interface CreateGroupInput {
