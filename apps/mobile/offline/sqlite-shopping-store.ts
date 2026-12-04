@@ -7,7 +7,6 @@ import type {
 } from "../features/groups/types";
 import {
   rankFrequentProducts,
-  FREQUENT_PRODUCT_WINDOW_DAYS,
   type ProductAddition,
 } from "../features/groups/frequent-products";
 import { applyOperationLocally, remapIntentId } from "./operations";
@@ -473,11 +472,8 @@ async function readGroupDetail(
   const intents = intentRows.map(({ data }) => parseJson<ShoppingIntent>(data));
   const additions = includeFrequentProducts
     ? await database.getAllAsync<JsonRow>(
-        "select data from shopping_product_additions where group_id = ? and added_at >= ?",
+        "select data from shopping_product_additions where group_id = ?",
         groupId,
-        new Date(
-          Date.now() - FREQUENT_PRODUCT_WINDOW_DAYS * 86_400_000,
-        ).toISOString(),
       )
     : [];
   return {

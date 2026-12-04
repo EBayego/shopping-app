@@ -114,7 +114,14 @@ describe("persistent frequent products", () => {
     await store.replaceWithServerSnapshot(
       detail([{ ...intent("first"), requested_quantity: 10 }]),
     );
-    expect((await store.getGroupDetail("group"))?.frequentProducts).toEqual([]);
+    expect(
+      (await store.getGroupDetail("group"))?.frequentProducts,
+    ).toHaveLength(1);
+    expect(
+      state.database
+        ?.prepare("select count(*) as count from shopping_product_additions")
+        .get(),
+    ).toMatchObject({ count: 1 });
     await store.replaceWithServerSnapshot(detail([]));
     await store.replaceWithServerSnapshot(detail([intent("second")]));
     expect((await store.getGroupDetail("group"))?.frequentProducts).toEqual([
@@ -142,7 +149,9 @@ describe("persistent frequent products", () => {
     await store.enqueue(operation);
     await store.acknowledge(operation, intent("server"));
     await store.replaceWithServerSnapshot(detail([intent("server")]));
-    expect((await store.getGroupDetail("group"))?.frequentProducts).toEqual([]);
+    expect(
+      (await store.getGroupDetail("group"))?.frequentProducts,
+    ).toHaveLength(1);
     expect(
       state.database
         ?.prepare("select count(*) as count from shopping_product_additions")
@@ -181,7 +190,7 @@ describe("persistent frequent products", () => {
     ).toMatchObject({ count: 0 });
   });
 
-  it("separates groups and excludes additions outside the 90 day window", async () => {
+  it("separates groups and preserves frequent products after more than 90 days", async () => {
     const store = new SQLiteShoppingStore();
     await store.replaceWithServerSnapshot(
       detail([intent("first"), intent("second")]),
@@ -192,7 +201,34 @@ describe("persistent frequent products", () => {
     });
     expect((await store.getGroupDetail("other"))?.frequentProducts).toEqual([]);
     vi.setSystemTime(new Date("2027-03-05T12:00:00Z"));
+    expect(
+      (await store.getGroupDetail("group"))?.frequentProducts,
+    ).toHaveLength(1);
+  });
+
+  it("bootstraps the first three additions and switches to repeated products from the fourth", async () => {
+    const store = new SQLiteShoppingStore();
+    const additions = ["pan", "leche", "huevos"].map((name, index) => ({
+      ...intent(`initial-${index}`),
+      normalized_name: name,
+      raw_text: name,
+    }));
+    for (let count = 1; count <= 3; count += 1) {
+      await store.replaceWithServerSnapshot(detail(additions.slice(0, count)));
+      expect(
+        (await store.getGroupDetail("group"))?.frequentProducts,
+      ).toHaveLength(count);
+    }
+    // Removing basket contents must not reset the initial learning phase.
+    await store.replaceWithServerSnapshot(detail([]));
+    await store.replaceWithServerSnapshot(
+      detail([{ ...intent("fourth"), normalized_name: "arroz" }]),
+    );
     expect((await store.getGroupDetail("group"))?.frequentProducts).toEqual([]);
+    await store.replaceWithServerSnapshot(detail([intent("fifth")]));
+    expect((await store.getGroupDetail("group"))?.frequentProducts).toEqual([
+      { normalizedName: "leche", variant: null, brandPreference: null },
+    ]);
   });
 
   it("seeds existing cached items when upgrading the local database", async () => {

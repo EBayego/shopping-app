@@ -29,8 +29,12 @@ altas, y la confirmación del servidor sustituye el ID local para evitar contar
 dos veces la misma incorporación. Se aprovechan los productos ya cacheados al
 actualizar la app; no se puede recuperar lo eliminado antes de esta versión.
 
-Se muestran hasta 12 productos añadidos al menos dos veces en los últimos 90
-días, ordenados por frecuencia y después por fecha de la última incorporación.
+Durante las tres primeras altas del historial del grupo se muestran los productos
+añadidos, aunque solo tengan una aparición. Desde la cuarta alta solo se muestran
+los añadidos al menos dos veces. Se muestran hasta 12 productos ordenados por el
+número total de altas y después por fecha de la última incorporación. El historial
+completo cuenta: no hay caducidad por inactividad ni una ventana de 90 días.
+Si no hay candidatos, se muestra una tarjeta inactiva «Sin productos...».
 Las cantidades no cuentan como nuevas altas. Se conservan variantes y marcas,
 pero no cantidades, envases ni enlaces al volver a añadir un frecuente.
 El historial es local al dispositivo, incorpora las altas que se observan en

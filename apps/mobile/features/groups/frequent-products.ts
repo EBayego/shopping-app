@@ -8,8 +8,6 @@ export interface ProductAddition extends FrequentProduct {
   addedAt: string;
 }
 
-export const FREQUENT_PRODUCT_WINDOW_DAYS = 90;
-
 function normalized(value: string | null): string {
   return (value ?? "")
     .normalize("NFD")
@@ -40,9 +38,8 @@ export function frequentProductName(product: FrequentProduct): string {
 /** Count distinct additions, never quantities, edits or synchronization reads. */
 export function rankFrequentProducts(
   additions: readonly ProductAddition[],
-  now = new Date(),
 ): FrequentProduct[] {
-  const cutoff = now.getTime() - FREQUENT_PRODUCT_WINDOW_DAYS * 86_400_000;
+  let validAdditionCount = 0;
   const products = new Map<
     string,
     {
@@ -53,12 +50,8 @@ export function rankFrequentProducts(
   >();
   for (const addition of additions) {
     const time = Date.parse(addition.addedAt);
-    if (
-      !addition.normalizedName.trim() ||
-      !Number.isFinite(time) ||
-      time < cutoff
-    )
-      continue;
+    if (!addition.normalizedName.trim() || !Number.isFinite(time)) continue;
+    validAdditionCount += 1;
     const key = frequentProductKey(addition);
     const existing = products.get(key);
     const product: FrequentProduct = {
@@ -74,7 +67,7 @@ export function rankFrequentProducts(
     });
   }
   return [...products.entries()]
-    .filter(([, entry]) => entry.count >= 2)
+    .filter(([, entry]) => entry.count >= (validAdditionCount <= 3 ? 1 : 2))
     .sort(
       ([keyA, a], [keyB, b]) =>
         b.count - a.count || b.latest - a.latest || keyA.localeCompare(keyB),

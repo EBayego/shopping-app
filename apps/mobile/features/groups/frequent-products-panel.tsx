@@ -51,11 +51,24 @@ export function FrequentProductsPanel({
       <Text accessibilityRole="header" style={styles.heading}>
         Productos frecuentes
       </Text>
-      <Text style={styles.caption}>
-        {products.length > 0
-          ? "Los que más añades. Toca uno para añadirlo a la cesta."
-          : "Aquí aparecerán los productos que añadas al menos dos veces en 90 días."}
-      </Text>
+      {products.length === 0 ? (
+        <View style={styles.row}>
+          <View
+            accessible
+            accessibilityLabel="Sin productos..."
+            style={[styles.card, styles.placeholderCard]}
+          >
+            <Ionicons name="basket-outline" size={26} color={colors.muted} />
+            <Text style={[styles.title, styles.placeholderTitle]}>
+              Sin productos...
+            </Text>
+            <View style={styles.placeholderAction} />
+          </View>
+          {Array.from({ length: columns - 1 }, (_, index) => (
+            <View key={index} style={styles.cell} />
+          ))}
+        </View>
+      ) : null}
       {rows.map((row) => (
         <View key={frequentProductKey(row[0]!)} style={styles.row}>
           {row.map((product) => {
@@ -105,7 +118,6 @@ const createStyles = (colors: ThemeColors) =>
   StyleSheet.create({
     section: { gap: spacing.sm, marginTop: spacing.md },
     heading: { color: colors.text, fontSize: 18, fontWeight: "700" },
-    caption: { color: colors.muted, lineHeight: 20 },
     row: { flexDirection: "row", alignItems: "stretch", gap: spacing.sm },
     cell: { flex: 1, minWidth: 0 },
     card: {
@@ -122,6 +134,9 @@ const createStyles = (colors: ThemeColors) =>
       justifyContent: "space-between",
     },
     illustration: { fontSize: 26 },
+    placeholderCard: { backgroundColor: colors.border, opacity: 0.65 },
+    placeholderTitle: { color: colors.muted },
+    placeholderAction: { height: 24 },
     title: {
       color: colors.text,
       fontSize: 14,

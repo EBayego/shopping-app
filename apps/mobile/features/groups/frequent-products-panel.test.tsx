@@ -19,6 +19,29 @@ const product = {
 };
 
 describe("frequent products panel", () => {
+  it("shows a non-interactive placeholder without explanatory text when empty", async () => {
+    const onAdd = vi.fn(() => Promise.resolve());
+    let renderer!: ReactTestRenderer;
+    await act(() => {
+      renderer = create(
+        <FrequentProductsPanel
+          products={[]}
+          columns={3}
+          adding={false}
+          onAdd={onAdd}
+        />,
+      );
+    });
+    const json = JSON.stringify(renderer.toJSON());
+    expect(json).toContain("Sin productos...");
+    expect(json).not.toContain("Aquí aparecerán");
+    expect(json).not.toContain("90 días");
+    expect(
+      renderer.root.findAllByProps({ accessibilityRole: "button" }),
+    ).toHaveLength(0);
+    expect(onAdd).not.toHaveBeenCalled();
+    await act(() => renderer.unmount());
+  });
   it("shows product cards without quantities and adds the selected product", async () => {
     const onAdd = vi.fn(() => Promise.resolve());
     let renderer!: ReactTestRenderer;
@@ -36,6 +59,8 @@ describe("frequent products panel", () => {
     expect(json).toContain("🥬");
     expect(json).toContain("Judías verdes");
     expect(json).not.toContain("cantidad");
+    expect(json).not.toContain("Los que más añades");
+    expect(json).not.toContain("Sin productos...");
     const card = renderer.root.findByProps({
       accessibilityLabel: "Añadir Judías verdes",
     });
